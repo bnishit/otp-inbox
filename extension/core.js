@@ -35,7 +35,9 @@ export function fillLoginCode(code, expectedOrigin, automatic = false) {
   const codeWords='otp|one.?time|verif|passcode|security.?code|two factor|\\b(?:2fa|mfa)\\b|ओटीपी|(?<!(?:promo|coupon|referral|invite|discount|gift|zip|postal|pin|country|area|voucher|bar)\\s?)\\bcode\\b';
   const visible = input => !input.disabled && !input.readOnly && ['text','tel','number',...(paymentMode&&payment?['password']:[])].includes(input.type) && input.getClientRects().length && input.getBoundingClientRect().right>0 && getComputedStyle(input).visibility !== 'hidden';
   // Card issuers call the code a "One-Time Password", and the box just says "Please enter password".
-  const marked = input => input.autocomplete === 'one-time-code' || new RegExp(codeWords+(paymentMode&&payment&&/one.?time password/i.test(context)?'|password':''),'i').test(words(input));
+  // The box you picked on this site before ("Enter OTP" with no name the rules know) counts as named.
+  const key=input=>[input.name,input.placeholder,input.getAttribute('aria-label'),...[...(input.labels||[])].map(l=>l.innerText)].join('|');
+  const marked = input => input.autocomplete === 'one-time-code' || !!automatic?.remember&&key(input)===automatic.remember || new RegExp(codeWords+(paymentMode&&payment&&/one.?time password/i.test(context)?'|password':''),'i').test(words(input));
   // Web components keep their boxes inside a shadow root.
   const allInputs=root=>[...root.querySelectorAll('input'),...[...root.querySelectorAll('*')].filter(el=>el.shadowRoot).flatMap(el=>allInputs(el.shadowRoot))];
   const inputs = allInputs(document).filter(visible);
@@ -52,11 +54,18 @@ export function fillLoginCode(code, expectedOrigin, automatic = false) {
   // Codes like "482-916" go into six boxes, or a six-long box, without the dash.
   const bare=code?.replace(/[-\s]/g,'');
   let targets=[];
-  if (singles.includes(active)) targets=[active];
+  // You clicked this box from the chip: fill exactly it.
+  const picked=automatic?.picked&&globalThis.__otpBridgePicked;
+  if (automatic?.picked) targets=picked&&inputs.includes(picked)?[picked]:[];
+  else if (singles.includes(active)) targets=[active];
   else if (singles.length === 1) targets=singles;
   else if (!singles.length && (code === null || group.length === bare.length)) targets=group;
-  if (!targets.length) return {ok:false,reason:'Choose one clear code field on the page, or use Copy code.'};
   const challenge=/log[ -]?in|sign[ -]?in|\botp\b|one.?time|verif|authenticat|two.?(?:step|factor)|\b2fa\b|passcode|ओटीपी|\bcode\b[\s\S]{0,80}\bsent\b|\bsent\b[\s\S]{0,60}\bcode\b|\bwe (?:emailed|texted)\b|\benter\b[^\n]{0,80}\bcode\b/i;
+  if (!targets.length) {
+    // No box we recognise, but the page asks for a code: the chip can ask you to click the box.
+    const pick=code===null&&!!automatic&&inputs.length>0&&new RegExp(codeWords,'i').test(context)&&!payment&&!/reset.*password|password.*reset|recover.*account|withdraw|bank transfer/i.test(context);
+    return {ok:false,pick,reason:'Choose one clear code field on the page, or use Copy code.'};
+  }
   const loginPage=/log[ -]?in|sign[ -]?in/i.test(document.title)||/(?:^|\/)(?:auth|login|signin)(?:\/|$)/i.test(location.pathname);
   const formContext=(loginPage?targets[0].closest('[role="dialog"],dialog'):null)?.innerText||targets[0].form?.innerText||'';
   if(challenge.test(formContext)||paymentWords.test(formContext))context=formContext;
@@ -153,5 +162,5 @@ export function fillLoginCode(code, expectedOrigin, automatic = false) {
       setTimeout(attempt,600);
     }
   }
-  return {ok:true,fields:targets.length,submit:pressing};
+  return {ok:true,fields:targets.length,submit:pressing,...(picked&&/[a-z]/i.test(key(picked))?{remember:key(picked)}:{})};
 }
