@@ -21,6 +21,12 @@ if __name__=='__main__':
       ('wrong length','<input maxlength="4" autocomplete="one-time-code">',False,0),
       ('unmarked field','<input name="search">',False,0),
       ('unrelated digit boxes',''.join('<input maxlength="1" inputmode="numeric">' for _ in range(6)),False,0),
+      ('camelCase code name','<input name="smsCode">',True,1),
+      ('label names the box','<label for="x">Verification code</label><input id="x">',True,1),
+      ('unnamed boxes under Enter OTP','<p>Enter OTP</p>'+''.join('<input maxlength="1">' for _ in range(6)),True,6),
+      ('narrow boxes without maxlength','<p>Enter OTP</p>'+''.join('<input style="width:40px">' for _ in range(6)),True,6),
+      ('promo code is not a login code','<input name="promo_code">',False,0),
+      ('postal PIN code is not a login code','<input name="pin_code">',False,0),
     ]
     code='''async page => {
       const fill=FUNCTION, cases=CASES, results=[];
