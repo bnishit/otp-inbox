@@ -1,7 +1,7 @@
 import {test,expect} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {parse} from './domain.js';
-import {automaticCandidate,automaticRule,formatSaved,offerCandidate} from './auto-fill.js';
+import {automaticCandidate,automaticRule,formatSaved,offerCandidate,siteOf} from './auto-fill.js';
 import {bridgeOrigin,fillLoginCode} from './core.js';
 const now=Date.now(),since=now-1000,rule={service:'Blinkit',channel:'sms',account:null};
 const item=(id='sms')=>({id,secret_type:'code',channel:'sms',account:null,status:'available',received_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString()});
@@ -16,7 +16,7 @@ function fixture(options:any={}) {
  const sender:any={id:'extension',frameId:0,documentId:'document-one',url:'https://blinkit.com/',tab:{id:1,url:'https://blinkit.com/'},...options.sender};
  Object.assign(state,options.settings||{});
  let active:any={id:1,url:'https://blinkit.com/'};
- const chrome:any={permissions:{contains:async(value:any)=>value.origins?options.sitePermission!==false:options.alerts!==false},notifications:{create:async(id:any,value:any)=>{if(options.notificationFailure)throw Error('unavailable');calls.push(['notification',value]);}},runtime:{id:'extension'},tabs:{query:async()=>[active]},storage:{session:{get:async()=>session,set:async(v:any)=>Object.assign(session,v)}},scripting:{executeScript:async(value:any)=>{calls.push(['script',value.args,value.target,value.func?.name]);if(value.func?.name==='showCodeChip')return [{result:options.chip}];return [{result:{ok:options.fields!==false,payment:options.payment===true,channel:options.channel}}];}}};
+ const chrome:any={permissions:{contains:async(value:any)=>value.origins?options.sitePermission!==false:options.alerts!==false},notifications:{create:async(id:any,value:any)=>{if(options.notificationFailure)throw Error('unavailable');calls.push(['notification',value]);}},runtime:{id:'extension'},tabs:{query:async()=>[active]},storage:{session:{get:async()=>session,set:async(v:any)=>Object.assign(session,v)}},scripting:{executeScript:async(value:any)=>{calls.push(['script',value.args,value.target,value.func?.name]);if(value.func?.name==='showCodeChip')return [{result:options.chip}];const probe=value.args?.[0]===null;return [{result:{ok:probe&&options.pick?false:options.fields!==false,pick:options.pick,payment:options.payment===true,channel:options.channel,...(!probe&&options.remember?{remember:options.remember}:{})}}];}}};
  const store={get:async()=>state};
  const fetcher=async(url:string,init:any)=>{calls.push(['fetch',url,JSON.parse(init.body)]);if(url.endsWith('/v1/claim')){if(options.navigate)active={id:1,url:'https://other.example.test/'};if(options.disconnect)delete state.connection;const body=JSON.parse(init.body);return Response.json({...(options.items||[item()]).find((i:any)=>i.id===body.id),code:options.codes?.[body.id]??'1357',...options.claim});}return Response.json({items:options.items||[item()]});};
  const source=readFileSync(new URL('./auto-fill.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replaceAll('export ','');
@@ -31,9 +31,18 @@ test('opted-in active login fills the exact document once without a watch or man
  expect(f.calls.filter(c=>c[0]==='fetch')[1][2]).toMatchObject({service:'Blinkit',channel:'sms',since:new Date(since).toISOString()});
 });
 test('untrusted pages, subframes, missing document IDs, unenabled sites and unclear fields never claim',async()=>{
- for(const options of [{sender:{id:'webpage'}},{sender:{frameId:2}},{sender:{documentId:undefined}},{sender:{url:'https://evil.example.test/'}},{fields:false}]){
+ for(const options of [{sender:{id:'webpage'}},{sender:{frameId:2,url:'https://ads.example.test/'}},{sender:{documentId:undefined}},{sender:{url:'https://evil.example.test/'}},{fields:false}]){
   const f=fixture(options);await f.run();expect(f.calls.filter(c=>c[0]==='fetch')).toHaveLength(0);
  }
+});
+test('mybillbook: a login panel framed from the same site fills like the page',async()=>{
+ const f=fixture({sender:{frameId:2,documentId:'login-frame',url:'https://blinkit.com/login'}});await f.run();
+ expect(f.calls.filter(c=>c[0]==='fetch'&&c[1].endsWith('/v1/claim'))).toHaveLength(1);
+ expect(f.calls.filter(c=>c[0]==='script')[1][2]).toEqual({tabId:1,documentIds:['login-frame']});
+
+ const sub=fixture({sender:{frameId:2,documentId:'login-frame',url:'https://accounts.blinkit.com/login'}});await sub.run();
+ expect(sub.calls.filter(c=>c[0]==='fetch'&&c[1].endsWith('/v1/claim'))).toHaveLength(1);
+ expect(['https://login.mybillbook.in','https://www.example.co.in','https://ads.example.test'].map(siteOf)).toEqual(['mybillbook.in','example.co.in','example.test']);
 });
 test('ambiguous SMS never triggers a claim',async()=>{const f=fixture({items:[item(),item('two')]});await f.run();expect(f.calls.filter(c=>c[0]==='fetch'&&c[1].endsWith('/v1/claim'))).toHaveLength(0);});
 test('navigation, disconnect or an expired claim prevents the code write',async()=>{
@@ -162,4 +171,23 @@ test('the chip waits for a click when the code names another company, and never 
 test('a payment page never gets a chip',async()=>{
  const f=fixture({settings:{autoFillEverywhere:true,autoFillSites:{},paymentAutomation:'fill'},payment:true,chip:'fill',items:[{...item(),preview:'Your code is [redacted]'}]});await f.run();
  expect(f.calls.filter(c=>c[3]==='showCodeChip')).toHaveLength(0);
+});
+
+test('box the rules miss: the chip asks you to click it, fills it, and remembers it for this site',async()=>{
+ const everywhere={autoFillEverywhere:true,autoFillSites:{}},named=[{...item(),service_hint:'blinkit'}];
+ const f=fixture({pick:true,chip:'fill',remember:'|Enter OTP|',settings:everywhere,items:named});await f.run();
+ const chip=f.calls.find(c=>c[3]==='showCodeChip');expect(chip[1][4]).toBe(true);expect(chip[1][3]).toBe(false);
+ expect(f.calls.filter(c=>c[0]==='fetch'&&c[1].endsWith('/v1/claim'))[0][2]).toEqual({id:'sms',service:'blinkit'});
+ const fill=f.calls.filter(c=>c[3]==='fillLoginCode')[1];expect(fill[1][2]).toMatchObject({picked:true,submit:true});
+ expect(f.state.pickedBoxes).toEqual({'https://blinkit.com':'|Enter OTP|'});
+ // Next login on this site: the probe is told which box you picked.
+ const next=fixture({settings:{...everywhere,pickedBoxes:f.state.pickedBoxes},items:named});await next.run();
+ expect(next.calls.find(c=>c[3]==='fillLoginCode')[1][2]).toEqual({payments:null,remember:'|Enter OTP|'});
+});
+test('box the rules miss: no chip for a code that does not name the site, and Cancel claims nothing',async()=>{
+ const unnamed=fixture({pick:true,chip:'fill',settings:{autoFillEverywhere:true,autoFillSites:{}},items:[{...item(),service_hint:null,preview:'Your code is [redacted]'}]});await unnamed.run();
+ expect(unnamed.calls.filter(c=>c[3]==='showCodeChip')).toHaveLength(0);
+ expect(unnamed.calls.filter(c=>c[0]==='fetch'&&c[1].endsWith('/v1/claim'))).toHaveLength(0);
+ const cancel=fixture({pick:true,chip:'cancel',settings:{autoFillEverywhere:true,autoFillSites:{}},items:[{...item(),service_hint:'blinkit'}]});await cancel.run();
+ expect(cancel.calls.filter(c=>c[0]==='fetch'&&c[1].endsWith('/v1/claim'))).toHaveLength(0);
 });
