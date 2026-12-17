@@ -64,6 +64,8 @@ export async function automaticFill(message,sender) {
     const pick=!probe[0]?.result?.ok&&probe[0]?.result?.pick===true&&!inFrame;
     // Inside another site's frame, only a card payment check is filled. Login boxes in frames stay manual.
     if(!probe[0]?.result?.ok&&!pick||inFrame&&probe[0].result.payment!==true)return;
+    // While you wait for the text, Chrome's on-device AI guesses which box is the code box. Nothing leaves the laptop.
+    const suggesting=pick?chrome.scripting.executeScript({target,func:suggestCodeBox}).then(result=>result[0]?.result||null,()=>null):null;
     const request=async(path,body,seconds=10)=>{
       const response=await fetch(connection.origin+path,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+connection.token},body:JSON.stringify(body),credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(seconds*1000)});
       if(!response.ok)throw Error('unavailable');return response.json();
@@ -84,7 +86,8 @@ export async function automaticFill(message,sender) {
     if(!item&&!pick&&rule.automatic&&!payment&&!inFrame)item=offer=offerCandidate(arrived.items,{...rule,channel},requestAt);
     if(!item)return;
     if(offer){
-      const [choice]=await chrome.scripting.executeScript({target,func:showCodeChip,args:[probe[0].result.box||null,offer.label,offer.received_at,offer.countdown,pick]});
+      const suggested=pick?await Promise.race([suggesting,new Promise(resolve=>setTimeout(()=>resolve(null),15000))]):null;
+      const [choice]=await chrome.scripting.executeScript({target,func:showCodeChip,args:[suggested||probe[0].result.box||null,offer.label,offer.received_at,offer.countdown,pick,!!suggested]});
       if(choice?.result!=='fill'){
         automaticFills[sender.tab.id]=key;
         await chrome.storage.session.set({automaticFills:Object.fromEntries(Object.entries(automaticFills).slice(-100))});return;
@@ -139,7 +142,29 @@ export function formatSaved(seconds) {
 }
 // Runs inside the page, under the code box. Never holds the code: it only says where the code came from.
 // Answers 'fill' (click, or the 3-second bar runs out) or 'cancel' (Cancel, Esc, you start typing, or a minute passes).
-export function showCodeChip(box,label,receivedAt,countdown,pick=false) {
+// Runs inside the page (extension world). Asks Chrome's built-in model which empty box wants the code; the code itself is never shown to it.
+export async function suggestCodeBox() {
+  const boxes=(globalThis.__otpBridgeCandidates||[]).filter(input=>input.isConnected&&!input.value).slice(0,8);
+  globalThis.__otpBridgeSuggested=null;
+  if(!boxes.length||!('LanguageModel' in self))return null;
+  const options={expectedInputs:[{type:'text',languages:['en']}],expectedOutputs:[{type:'text',languages:['en']}]};
+  try{
+    // Use the model only if it is already on this computer; never start a download.
+    if(await LanguageModel.availability(options)!=='available')return null;
+    const clean=text=>(text||'').replace(/\s+/g,' ').trim();
+    const near=input=>{let node=input.parentElement;for(let depth=0;node&&depth<5&&clean(node.innerText).length<15;depth++)node=node.parentElement;return clean(node?.innerText).slice(0,120);};
+    const list=boxes.map((input,index)=>`${index}: name="${input.name||input.id}" hint="${input.placeholder}" label="${clean(input.getAttribute('aria-label')||[...(input.labels||[])].map(l=>l.innerText).join(' '))}" next to="${near(input)}"`.slice(0,300)).join('\n');
+    const page=clean((document.querySelector('[role="dialog"],dialog,[aria-modal="true"]')||document.body).innerText).slice(0,500);
+    const session=await LanguageModel.create({...options,initialPrompts:[{role:'system',content:'You find the box where a person types a one-time login code (OTP) that was just sent to them. You get the words on the page and a numbered list of empty text boxes, each with its label, hint and the words right next to it. Pick the box meant for the code. Pick -1 if no box is meant for a code: phone number, email, name, search, address, PIN code, promo or coupon boxes are never it.'}]});
+    try{
+      const answer=JSON.parse(await session.prompt(`Page words: ${page}\nEmpty boxes:\n${list}\nWhich box gets the one-time code?`,{responseConstraint:{type:'object',properties:{box:{type:'integer',minimum:-1,maximum:boxes.length-1}},required:['box']}}));
+      const box=boxes[answer.box];if(!box)return null;
+      globalThis.__otpBridgeSuggested=box;
+      const r=box.getBoundingClientRect();return {top:r.bottom+scrollY,left:r.left+scrollX};
+    }finally{session.destroy();}
+  }catch{return null;}
+}
+export function showCodeChip(box,label,receivedAt,countdown,pick=false,suggested=false) {
   document.getElementById('otp-bridge-chip')?.remove();
   const host=document.createElement('div');host.id='otp-bridge-chip';
   const width=Math.min(430,innerWidth-24);
@@ -152,14 +177,14 @@ export function showCodeChip(box,label,receivedAt,countdown,pick=false) {
   .t{flex:1;min-width:0}b,span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}b{font-size:14px}span{color:#b9c2ad;font-size:12px}span.w{color:#f3c86b}
   button{flex:none;font:inherit;font-weight:700;border:0;border-radius:99px;padding:7px 12px;cursor:pointer}.f{background:#d7f78b;color:#14170f}.x{background:transparent;color:#b9c2ad}.x:hover{color:#fff}
   .bar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:#d7f78b;transform-origin:left;animation:drain 3s linear forwards}
-  .c:hover .bar{animation-play-state:paused}.p .f,.p:before{display:none}
+  .c:hover .bar{animation-play-state:paused}.p:not(.s) .f,.p:not(.s):before{display:none}
   @keyframes drain{to{transform:scaleX(0)}}@keyframes in{from{opacity:0;transform:translateY(-6px) scale(.97)}}
-  </style><div class="c${pick?' p':''}" role="dialog" aria-label="OTP Bridge"><div class="i">#</div><div class="t"><b></b><span></span></div><button class="f"></button><button class="x">Cancel</button>${countdown?'<div class="bar"></div>':''}</div>`;
+  </style><div class="c${pick?' p':''}${suggested?' s':''}" role="dialog" aria-label="OTP Bridge"><div class="i">#</div><div class="t"><b></b><span></span></div><button class="f"></button><button class="x">Cancel</button>${countdown?'<div class="bar"></div>':''}</div>`;
   const [title,line,fill,cancel,bar]=['b','span','.f','.x','.bar'].map(selector=>root.querySelector(selector));
   title.textContent=label;fill.textContent=countdown?'Fill now':'Fill & go';
   const started=Date.now();
   const age=()=>Math.max(0,Math.round((Date.now()-Date.parse(receivedAt))/1000))+'s ago';
-  const tick=()=>{line.textContent=pick?age()+' · click the code box to fill it':countdown?age()+' · filling in '+Math.max(1,Math.ceil(3-(Date.now()-started)/1000))+'s':age()+' · not this site’s name';};
+  const tick=()=>{line.textContent=suggested?age()+' · fill this box?':pick?age()+' · click the code box to fill it':countdown?age()+' · filling in '+Math.max(1,Math.ceil(3-(Date.now()-started)/1000))+'s':age()+' · not this site’s name';};
   if(!countdown&&!pick)line.className='w';
   tick();const timer=setInterval(tick,250);
   document.documentElement.append(host);
@@ -171,7 +196,7 @@ export function showCodeChip(box,label,receivedAt,countdown,pick=false) {
     if(pick)addEventListener('pointerdown',choose,true);
     const expire=setTimeout(()=>done('cancel'),60000);
     addEventListener('keydown',key,true);
-    fill.addEventListener('click',event=>{if(event.isTrusted)done('fill');});
+    fill.addEventListener('click',event=>{if(!event.isTrusted)return;if(suggested)globalThis.__otpBridgePicked=globalThis.__otpBridgeSuggested;done('fill');});
     cancel.addEventListener('click',event=>{if(event.isTrusted)done('cancel');});
     bar?.addEventListener('animationend',()=>done('fill'));
   });
