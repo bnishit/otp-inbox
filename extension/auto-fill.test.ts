@@ -16,7 +16,7 @@ function fixture(options:any={}) {
  const sender:any={id:'extension',frameId:0,documentId:'document-one',url:'https://blinkit.com/',tab:{id:1,url:'https://blinkit.com/'},...options.sender};
  Object.assign(state,options.settings||{});
  let active:any={id:1,url:'https://blinkit.com/'};
- const chrome:any={permissions:{contains:async(value:any)=>value.origins?options.sitePermission!==false:options.alerts!==false},notifications:{create:async(id:any,value:any)=>{if(options.notificationFailure)throw Error('unavailable');calls.push(['notification',value]);}},runtime:{id:'extension'},tabs:{query:async()=>[active]},storage:{session:{get:async()=>session,set:async(v:any)=>Object.assign(session,v)}},scripting:{executeScript:async(value:any)=>{calls.push(['script',value.args,value.target,value.func?.name]);if(value.func?.name==='showCodeChip')return [{result:options.chip}];const probe=value.args?.[0]===null;return [{result:{ok:probe&&options.pick?false:options.fields!==false,pick:options.pick,payment:options.payment===true,channel:options.channel,...(!probe&&options.remember?{remember:options.remember}:{})}}];}}};
+ const chrome:any={permissions:{contains:async(value:any)=>value.origins?options.sitePermission!==false:options.alerts!==false},notifications:{create:async(id:any,value:any)=>{if(options.notificationFailure)throw Error('unavailable');calls.push(['notification',value]);}},runtime:{id:'extension'},tabs:{query:async()=>[active]},storage:{session:{get:async()=>session,set:async(v:any)=>Object.assign(session,v)}},scripting:{executeScript:async(value:any)=>{calls.push(['script',value.args,value.target,value.func?.name]);if(value.func?.name==='showCodeChip')return [{result:options.chip}];if(value.func?.name==='suggestCodeBox')return [{result:options.suggest??null}];const probe=value.args?.[0]===null;return [{result:{ok:probe&&options.pick?false:options.fields!==false,pick:options.pick,payment:options.payment===true,channel:options.channel,...(!probe&&options.remember?{remember:options.remember}:{})}}];}}};
  const store={get:async()=>state};
  const fetcher=async(url:string,init:any)=>{calls.push(['fetch',url,JSON.parse(init.body)]);if(url.endsWith('/v1/claim')){if(options.navigate)active={id:1,url:'https://other.example.test/'};if(options.disconnect)delete state.connection;const body=JSON.parse(init.body);return Response.json({...(options.items||[item()]).find((i:any)=>i.id===body.id),code:options.codes?.[body.id]??'1357',...options.claim});}return Response.json({items:options.items||[item()]});};
  const source=readFileSync(new URL('./auto-fill.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replaceAll('export ','');
@@ -190,4 +190,16 @@ test('box the rules miss: no chip for a code that does not name the site, and Ca
  expect(unnamed.calls.filter(c=>c[0]==='fetch'&&c[1].endsWith('/v1/claim'))).toHaveLength(0);
  const cancel=fixture({pick:true,chip:'cancel',settings:{autoFillEverywhere:true,autoFillSites:{}},items:[{...item(),service_hint:'blinkit'}]});await cancel.run();
  expect(cancel.calls.filter(c=>c[0]==='fetch'&&c[1].endsWith('/v1/claim'))).toHaveLength(0);
+});
+
+test('box the rules miss: the on-device AI suggestion puts the chip under that box, and Fill & go fills it',async()=>{
+ const f=fixture({pick:true,chip:'fill',suggest:{top:300,left:40},settings:{autoFillEverywhere:true,autoFillSites:{}},items:[{...item(),service_hint:'blinkit'}]});await f.run();
+ expect(f.calls.filter(c=>c[3]==='suggestCodeBox')).toHaveLength(1);
+ const chip=f.calls.find(c=>c[3]==='showCodeChip');expect(chip[1][0]).toEqual({top:300,left:40});expect(chip[1][5]).toBe(true);
+ expect(f.calls.filter(c=>c[3]==='fillLoginCode')[1][1][2]).toMatchObject({picked:true});
+ // No AI on this computer: the plain click-the-box chip.
+ const plain=fixture({pick:true,chip:'cancel',settings:{autoFillEverywhere:true,autoFillSites:{}},items:[{...item(),service_hint:'blinkit'}]});await plain.run();
+ expect(plain.calls.find(c=>c[3]==='showCodeChip')[1][5]).toBe(false);
+ // Boxes the rules recognise never wake the AI.
+ const normal=fixture();await normal.run();expect(normal.calls.filter(c=>c[3]==='suggestCodeBox')).toHaveLength(0);
 });

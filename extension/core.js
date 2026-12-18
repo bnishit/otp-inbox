@@ -64,6 +64,8 @@ export function fillLoginCode(code, expectedOrigin, automatic = false) {
   if (!targets.length) {
     // No box we recognise, but the page asks for a code: the chip can ask you to click the box.
     const pick=code===null&&!!automatic&&inputs.length>0&&new RegExp(codeWords,'i').test(context)&&!payment&&!/reset.*password|password.*reset|recover.*account|withdraw|bank transfer/i.test(context);
+    // Boxes the on-device AI may suggest from: empty, and not named for something else.
+    if(pick)globalThis.__otpBridgeCandidates=inputs.filter(i=>!i.value&&!/promo|coupon|referral|voucher|gift|discount|pin ?code|pincode|zip|postal|e-?mail|search|name|address|city|phone|mobile|order/i.test(words(i)+' '+key(i)));
     return {ok:false,pick,reason:'Choose one clear code field on the page, or use Copy code.'};
   }
   const loginPage=/log[ -]?in|sign[ -]?in/i.test(document.title)||/(?:^|\/)(?:auth|login|signin)(?:\/|$)/i.test(location.pathname);
