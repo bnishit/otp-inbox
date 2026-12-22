@@ -16,7 +16,7 @@ The default limit is 1,000 requests per UTC day per process, not an account bill
 
 ## Guarded self-healing
 
-The repair workflow checks aggregate production counters every six hours, or can run manually. Its separate diagnostic token can read only `/v1/observation`; it cannot list or claim messages. Exhausted credits stop repair instead of generating a code change.
+The repair workflow checks aggregate production counters every six hours, or can run manually. Its separate diagnostic token can read only `/v1/observation`; it cannot list or claim messages. Exhausted credits skip the check with a workflow warning instead of failing or generating a code change. The check deliberately has no OpenRouter fallback: a repair must be judged by the primary provider. If the live server's credits are exhausted and it has no fallback, the run fails.
 
 A reproducible failure must appear in the public synthetic corpus. Decisions can select known failed synthetic examples to add to `otp-examples.json`. It cannot write arbitrary source. Only this data file may change. The repaired version must pass all offline tests, the full 100-case actual API evaluation and 100 related synthetic mutation checks and the separate safety set before a PR can auto-merge. Repository branch rules still apply. A changed main branch aborts the merge job.
 

@@ -19,6 +19,7 @@ export function repairExamples(report:any,answers:any[]) {
 if(import.meta.main){
  const file=process.argv[2];if(!file)throw Error('evaluation_report_required');
  const report=await Bun.file(file).json();
+ if(report.results?.some((r:any)=>r.reason==='ai_credits_exhausted')){console.log('::warning title=OpenAI credits exhausted::Format check skipped. Top up OpenAI credits to resume self-healing.');process.exit(0);}
  if(report.results?.some((r:any)=>r.unavailable))throw Error('provider_unavailable_not_a_format_bug');
  const failures=report.results.filter((r:any)=>!r.passed);
  if(!failures.length){console.log('No reproducible format failure; no repair.');process.exit(0);}
