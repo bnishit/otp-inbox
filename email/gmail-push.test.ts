@@ -1,7 +1,7 @@
 import {test,expect} from 'bun:test';
 import {generateKeyPairSync,sign} from 'node:crypto';
 import {createGmailPush,googlePushVerifier} from './gmail-push';
-import {createBridge} from '../server';
+import {createBridge} from '../bridge';
 const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
 const jwk={...publicKey.export({format:'jwk'}),kid:'test-key'};
 const audience='https://inbox.test/v1/gmail/push',serviceAccount='delivery@example.test';

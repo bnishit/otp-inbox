@@ -1,5 +1,5 @@
 import {test,expect} from 'bun:test';
-import {createBridge} from './server';
+import {createBridge} from './bridge';
 import {createMcp} from './mcp';
 const phone='p'.repeat(40),codex='c'.repeat(40),claude='d'.repeat(40);
 test('remote MCP authenticates discovery and reserves a claim to the same client',async()=>{

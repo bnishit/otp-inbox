@@ -1,6 +1,6 @@
 import {test,expect} from 'bun:test';
 import {codeCandidates,codeDecision,readCodeDecision,createOtpResolver,createExampleLoader,validateExamples} from './otp-ai';
-import {createBridge} from './server';
+import {createBridge} from './bridge';
 import original from './benchmarks/sms-fixtures.json';
 import common from './benchmarks/common-formats.json';
 import safety from './benchmarks/safety-formats.json';

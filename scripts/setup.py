@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate a private, single-owner deployment without printing credentials."""
-import argparse,json,os,re,secrets
+import argparse,json,os,re,secrets,sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -22,19 +22,35 @@ def validate_url(url):
         raise ValueError('Use HTTPS except for local development')
     return url.rstrip('/')
 
+def bridge_headers(config,key):
+    # A private ChatGPT Site checks its own header first, then passes ours through.
+    site=config.get('site_token')
+    return {'Authorization':'Bearer '+key,**({'OAI-Sites-Authorization':'Bearer '+site} if site else {})}
+
+def move(config,url,site_token=None):
+    # Another host must never receive the old Site's key.
+    url=validate_url(url)
+    if site_token is not None:
+        if not re.fullmatch(r'[\x21-\x7e]{16,4096}',site_token):raise ValueError('Site key looks wrong')
+        config['site_token']=site_token
+    elif url!=config['url']:config.pop('site_token',None)
+    config['url']=url
+
 def render(config,path=DEFAULT):
     path=Path(path);folder=path.parent
+    config.setdefault('storage_key',secrets.token_urlsafe(32))
     env={'PORT':'8787','OTP_INGEST_TOKEN':config['ingest_token'],'OTP_CLIENT_TOKENS':json.dumps(config['clients'],separators=(',',':')),'OTP_EMAIL_SOURCES':json.dumps(config['mailboxes'],separators=(',',':'))}
+    env['OTP_STORAGE_KEY']=config['storage_key']
     if config.get('login_link_rules'):env['OTP_LOGIN_LINK_RULES']=json.dumps(config['login_link_rules'],separators=(',',':'))
     if config.get('gmail_push'):env['GMAIL_PUSH_CONFIG']=json.dumps(config['gmail_push'],separators=(',',':'))
     private_write(path,json.dumps(config,indent=2)+'\n')
     private_write(folder/'server.env',''.join(k+'='+v+'\n' for k,v in env.items()))
     for name,token in config['clients'].items():
-        private_write(folder/'agents'/f'{name}.env','OTP_INBOX_TOKEN='+json.dumps(token)+'\n')
+        private_write(folder/'agents'/f'{name}.env','OTP_INBOX_TOKEN='+json.dumps(token)+'\n'+('OTP_SITE_TOKEN='+json.dumps(config['site_token'])+'\n' if config.get('site_token') else ''))
         private_write(folder/'agents'/f'{name}.json',json.dumps({'url':config['url'],'token_env':'OTP_INBOX_TOKEN','credentials_file':f'{name}.env'},indent=2)+'\n')
     main=(ROOT/'email/collector-main.gs').read_text();mail=(ROOT/'email/mail.js').read_text().replace('export function','function')
     for name,source in config['mailboxes'].items():
-        script=main.replace('__ENDPOINT_JSON__',json.dumps(config['url'])).replace('__ACCOUNT_JSON__',json.dumps(source['email'])).replace('__TOKEN_JSON__',json.dumps(source['token']))+'\n'+mail
+        script=main.replace('__ENDPOINT_JSON__',json.dumps(config['url'])).replace('__ACCOUNT_JSON__',json.dumps(source['email'])).replace('__HEADERS_JSON__',json.dumps(bridge_headers(config,source['token'])))+'\n'+mail
         private_write(folder/'email'/name/'Code.gs',script)
         private_write(folder/'email'/name/'appsscript.json',(ROOT/'email/appsscript.json').read_text())
 
@@ -49,13 +65,15 @@ def create(url,mailboxes,agents):
     return {'url':validate_url(url),'ingest_token':secrets.token_urlsafe(32),'clients':{a:secrets.token_urlsafe(32) for a in agents},'mailboxes':sources}
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--url',required=True);p.add_argument('--mailbox',action='append',default=[]);p.add_argument('--agents',default='browser,codex,claude,dot,instinct,muse');p.add_argument('--settings',type=Path,default=DEFAULT)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--url',required=True);p.add_argument('--mailbox',action='append',default=[]);p.add_argument('--agents',default='browser,codex,claude,dot,instinct,muse');p.add_argument('--site-token-stdin',action='store_true',help='read the private ChatGPT Site key from standard input');p.add_argument('--settings',type=Path,default=DEFAULT)
     args=p.parse_args()
     try:
+        site_token=sys.stdin.read().strip() if args.site_token_stdin else None
         if args.settings.exists():
-            c=json.loads(args.settings.read_text());c['url']=validate_url(args.url)
+            c=json.loads(args.settings.read_text())
             if args.mailbox:raise ValueError('Existing settings preserved. Edit mailbox config privately; rerun without --mailbox to update URL')
         else:c=create(args.url,args.mailbox,args.agents.split(','))
+        move(c,args.url,site_token)
         render(c,args.settings)
     except (ValueError,OSError,KeyError):p.exit(1,'Setup stopped. Check URL/mailbox syntax and existing private settings; no credential values were printed.\n')
     print('Private config, per-agent files and email collectors generated. Values hidden. See docs/deploy.md.')

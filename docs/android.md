@@ -18,7 +18,7 @@
    | Body | `%otp_payload` |
    | Timeout | 30 seconds |
 
-   Use `ingest_token` from your private `.local/settings.json`. Keep certificate checking on. The key belongs in Tasker's private configuration, not a shared task export.
+   Use `ingest_token` from your private `.local/settings.json`. On ChatGPT Sites, also add `OAI-Sites-Authorization: Bearer YOUR_SITE_KEY` using `site_token` from the same file. Keep certificate checking on. The key belongs in Tasker's private configuration, not a shared task export.
 
 6. Set the task's collision handling to queue runs if supported, rather than dropping a new run. Tasker's SMS globals represent the latest received message, so burst arrivals can still race; snapshot them into local variables at task start if customizing for heavy use. This recipe is for personal low-volume SMS, not a durable message queue.
 

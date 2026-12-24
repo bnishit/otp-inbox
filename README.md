@@ -44,14 +44,15 @@ Do the work, not just explain the steps. I will handle the phone taps.
    settings. Never use the maintainer's inbox, accounts or credentials.
 
 2. Ask in one short batch only what you cannot discover: iPhone or Android,
-   which Gmail accounts I want connected, which agents I use, and hosting
-   preference/budget. Explain that connected reader agents can retrieve any
+   which Gmail accounts I want connected, which agents I use, and where
+   to host: ChatGPT Sites (needs a paid ChatGPT plan), Railway or Docker, or a
+   Claude artifact (email codes only, no SMS). Explain that connected reader agents can retrieve any
    captured code in this deployment. Confirm the accounts/access I want before
    granting it. Do not buy services or accept new legal terms on my behalf.
 
 3. Check prerequisites, run bun install, generate private config with
-   scripts/setup.py, run the tests and synthetic smoke check, then deploy one always-on replica behind
-   HTTPS using my hosting account. Update the generated config to the public
+   scripts/setup.py, run the tests and synthetic smoke check, then follow the
+   guide for the host I chose, using my own account. Update the generated config to the public
    URL without rotating keys. Keep all secrets in ignored private files and
    runtime settings; never print them, paste them in chat or commit them.
 
@@ -116,7 +117,7 @@ bun --env-file=.local/server.env run server.ts
 python3 scripts/smoke.py
 ```
 
-Setup generates private random keys and account-bound config under ignored `.local/`. It never prints credentials. The smoke test uses one synthetic entry and never prints its code. For phone/cloud use, follow [deployment](docs/deploy.md) to obtain your own HTTPS endpoint before installing capture. Don't point clients at the maintainer's private server.
+Setup generates private random keys and account-bound config under ignored `.local/`. It never prints credentials. The smoke test uses one synthetic entry and never prints its code. For phone/cloud use, [pick a host](docs/deploy.md#3-host-with-https) (ChatGPT Sites, Railway, Docker or an email-only Claude artifact) before installing capture. Don't point clients at the maintainer's private server.
 
 ## Pick your capture flow
 
@@ -135,14 +136,14 @@ The iPhone's broad space trigger covers worded SMS, not every possible text. Ema
 
 - **Local:** dependency-free Python MCP adapter over stdio, with a separate private config for each client.
 - **Remote:** authenticated JSON POST MCP at `/mcp`, or the documented REST operations. Clients must accept bearer authentication; no built-in OAuth server.
-- **ChatGPT Dot:** owner-private Sites adapter included. Requires Sites access and its supported publish/plugin flow; not a turnkey OAuth endpoint for arbitrary ChatGPT connectors.
+- **ChatGPT Dot:** connects through a private [ChatGPT Site](docs/chatgpt-sites.md), which can also host the whole inbox. Not a turnkey OAuth endpoint for arbitrary ChatGPT connectors.
 - **Instinct / Muse:** secure connection recipes with limits stated. No claim that their native clients have been tested.
 
 Give your agent the [standing retrieval rule](examples/agent-instructions.md) once, so it uses the inbox for already-authorized login tasks. Platform approvals still apply. It should match service, request time and recipient account before claiming; never blindly take the newest entry.
 
 ## What is deliberately small
 
-- Codes live in server memory for at most ten minutes, shortened by recognized validity. Originals remain in Gmail/Messages. Optional Postgres history keeps receipt and retrieval metadata across restarts, without messages or secrets; see [history](docs/api.md#durable-history).
+- Codes live in server memory for at most ten minutes, shortened by recognized validity. On ChatGPT Sites they are encrypted in the Site's database instead; see [storage](docs/chatgpt-sites.md#keys-and-storage). Originals remain in Gmail/Messages. Optional Postgres history keeps receipt and retrieval metadata across restarts, without messages or secrets; see [history](docs/api.md#durable-history).
 - Metadata lookup hides codes; claim returns the literal value only after selection. Unclear multiple tokens are held for review.
 - One client reserves an entry until expiry; same-client retry can recover a lost response.
 - Phone and mailbox keys are write-only; agents have separate reader keys. Every reader can access the whole deployment, not just one account.
@@ -165,12 +166,15 @@ python3 scripts/audit.py
 Bun tests cover extraction, redaction, expiry, account binding, client claims, long polling, signed Gmail notifications, renewal, collectors and remote/Sites adapters. Python tests cover private setup and unsafe configuration. Synthetic tests are separate from predecessor's real iPhone/Gmail/login results; the public fork is not a claim that every device/client has been tested.
 
 ```text
-server.ts          transient inbox, parsing, expiry and claims
+server.ts          Bun entry point and settings
+bridge.ts          inbox rules: parsing, expiry and claims
+store.ts           where entries live; in memory by default
 mcp.ts / tools.json remote MCP transport and shared schema
 agent.py           local stdio MCP adapter and CLI
 email/             Gmail push, shared parsing and polling template
 scripts/           private setup, Shortcut generator, consent and checks
-adapters/sites/    owner-private ChatGPT Dot tool proxy
+adapters/sites/    ChatGPT Sites host, and tools-only ChatGPT proxy
+adapters/claude/   email-only Claude artifact
 examples/          Android payload and standing agent rule
 site/              public landing page; no inbox connection
 ```

@@ -1,6 +1,6 @@
 import {expect,test} from 'bun:test';
 import {createSmsShadow} from './sms-shadow';
-import {createBridge} from './server';
+import {createBridge} from './bridge';
 const key='synthetic-openai-reader-key',ingest='i'.repeat(40),reader='r'.repeat(40);
 const response=(category='login_otp',code:string|null='246810',extra={})=>Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({category,code,ambiguous:false,...extra})}]}],usage:{input_tokens:50,output_tokens:10}});
 const tick=()=>new Promise(r=>setTimeout(r,0));

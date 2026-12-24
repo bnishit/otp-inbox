@@ -14,24 +14,27 @@ CONFIG = ROOT / 'config.json'
 
 def settings():
     config = json.loads(CONFIG.read_text())
-    if os.environ.get(config['token_env']):
-        return config['url'], os.environ[config['token_env']]
-    credential_file = Path(config['credentials_file']).expanduser()
+    credential_file = Path(config.get('credentials_file', '')).expanduser()
     if not credential_file.is_absolute():
         credential_file = CONFIG.parent / credential_file
     secrets = {}
-    for line in credential_file.read_text().splitlines():
+    lines = credential_file.read_text().splitlines() if credential_file.is_file() else []
+    for line in lines:
         key, sep, value = line.partition('=')
         if sep:
             try: secrets[key] = json.loads(value)
             except ValueError: secrets[key] = value.strip().strip('"').strip("'")
-    return config['url'], secrets[config['token_env']]
+    headers = {'Authorization': 'Bearer ' + (os.environ.get(config['token_env']) or secrets[config['token_env']])}
+    site = os.environ.get('OTP_SITE_TOKEN') or secrets.get('OTP_SITE_TOKEN')
+    if site:
+        headers['OAI-Sites-Authorization'] = 'Bearer ' + site
+    return config['url'], headers
 
 
 def call(path, data):
-    url, token = settings()
+    url, headers = settings()
     request = urllib.request.Request(url + path, data=json.dumps(data).encode(),
-        headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+        headers={**headers, 'Content-Type': 'application/json'})
     try:
         with urllib.request.urlopen(request, timeout=35) as response:
             return json.load(response)

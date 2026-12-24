@@ -31,7 +31,7 @@ Chrome 124 or newer is required. There is nothing to build: this is the `extensi
    ```
 
    If this reports `KeyError: 'browser'`, your settings predate the browser key. Add a `browser` entry with a new random key of at least 32 characters under `clients` in `.local/settings.json`, rerun `scripts/setup.py --url` with your existing address, and update the host's variables.
-3. Click the helper's icon. Enter your server's address as **Bridge address**, paste the **Browser key**, click **Connect** and allow access to that address.
+3. Click the helper's icon. Enter your server's address as **Bridge address**, paste the **Browser key**, and on ChatGPT Sites also the **Site key** (copy it with the same command, replacing `['clients']['browser']` with `['site_token']`). Click **Connect** and allow access to that address.
 4. Optional: under Settings, turn on **Fill codes on every site** and approve Chrome's website access.
 
 To update, pull the repo and click reload on the helper's card in `chrome://extensions`. The saved connection survives. Do not use a source or phone ingest key as the browser reader key.

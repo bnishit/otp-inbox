@@ -6,6 +6,7 @@ import argparse
 import plistlib
 import re
 import uuid
+from setup import DEFAULT, bridge_headers
 
 def uid():
     return str(uuid.uuid4()).upper()
@@ -25,10 +26,10 @@ def dictionary(items):
         'WFSerializationType': 'WFDictionaryFieldValue'}
 
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--settings',type=Path,default=Path(__file__).resolve().parents[1]/'.local/settings.json')
+parser.add_argument('--settings',type=Path,default=DEFAULT)
 args=parser.parse_args()
 config=json.loads(args.settings.read_text())
-label = re.search(r'const LABEL = /(.*)/ig;', (Path(__file__).resolve().parents[1]/'server.ts').read_text()).group(1)
+label = re.search(r'const LABEL = /(.*)/ig;', (Path(__file__).resolve().parents[1]/'bridge.ts').read_text()).group(1)
 phone_pattern = r'(?is)^(?:(?=.*(?:' + label + r')).+|\s*(?=[A-Z\d-]*\d)[A-Z\d-]{4,12}\s*)$'
 date_id, match_id = uid(), uid()
 actions = [
@@ -40,7 +41,7 @@ actions = [
         'text': text('\ufffc', {'Type': 'ExtensionInput'})}},
     {'WFWorkflowActionIdentifier': 'is.workflow.actions.downloadurl', 'WFWorkflowActionParameters': {
         'UUID': uid(), 'WFURL': config['url']+'/v1/sms', 'WFHTTPMethod': 'POST',
-        'ShowHeaders': True, 'WFHTTPHeaders': dictionary({'Authorization': text('Bearer '+config['ingest_token'])}),
+        'ShowHeaders': True, 'WFHTTPHeaders': dictionary({k: text(v) for k, v in bridge_headers(config, config['ingest_token']).items()}),
         'WFHTTPBodyType': 'JSON', 'WFJSONValues': dictionary({
             'message': text('\ufffc', output(match_id, 'Matches')),
             'received_at': text('\ufffc', output(date_id, 'Formatted Date'))})}},

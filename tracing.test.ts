@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { traceBridge } from './tracing';
-import { createBridge } from './server';
+import { createBridge } from './bridge';
 
 test('real bridge traces lookup without sending credentials or captured content', async () => {
   const sent: unknown[] = [];

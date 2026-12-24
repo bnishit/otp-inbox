@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {mkdir} from 'node:fs/promises';
 import {dirname} from 'node:path';
-import {parseOtp} from '../server';
+import {parseOtp} from '../bridge';
 import fixture from './sms-fixtures.json';
 
 import {model,categories,otpCategories,instructions,schema,smsRequest,validateSmsPrediction,parseSmsResponse} from '../sms-ai';

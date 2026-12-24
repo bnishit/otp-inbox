@@ -1,6 +1,6 @@
 const OTP_ENDPOINT = __ENDPOINT_JSON__;
 const OTP_ACCOUNT = __ACCOUNT_JSON__;
-const OTP_TOKEN = __TOKEN_JSON__;
+const OTP_HEADERS = __HEADERS_JSON__;
 
 function installOtpInbox() {
   const profile = gmailRead('profile');
@@ -49,7 +49,7 @@ function pollOtpInbox() {
 }
 
 function otpPost(path, body) {
-  const response = UrlFetchApp.fetch(OTP_ENDPOINT + path, {method: 'post', contentType: 'application/json', headers: {Authorization: 'Bearer ' + OTP_TOKEN}, payload: JSON.stringify(body), muteHttpExceptions: true});
+  const response = UrlFetchApp.fetch(OTP_ENDPOINT + path, {method: 'post', contentType: 'application/json', headers: OTP_HEADERS, payload: JSON.stringify(body), muteHttpExceptions: true});
   if (response.getResponseCode() >= 400) throw new Error('OTP Inbox connection failed');
   return JSON.parse(response.getContentText());
 }
