@@ -21,7 +21,20 @@ Every configured reader can access captured items across that deployment. Separa
 
 ## Install or update
 
-Chrome 124 or newer is required. This is an unpacked source build, not a store release. Load the `extension` folder through Chrome's **Load unpacked** flow. Version 0.7 replaces the side panel with a single toolbar popup, presses the code's own confirmation button, and shows time saved. Version 0.6 added one-time all-HTTPS automatic login filling and remembers the connection in this Chrome profile without adding required browser permissions; global automatic filling requests all-HTTPS website access once; custom site-only rules remain available; Gmail scopes and phone/mailbox access do not change. For an existing installation, replace its files with the new build, reload it in Chrome. Existing saved connections survive; new installations connect once. Do not use a source or phone ingest key as the browser reader key.
+Chrome 124 or newer is required. There is nothing to build: this is the `extension` folder of the repo, not a store release. Set up the [server](deploy.md) first.
+
+1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the clone's `extension` folder. Keep that folder; Chrome runs the helper from it.
+2. From the repo, copy the browser key without showing it (on Windows or Linux, replace `pbcopy` with your clipboard command):
+
+   ```sh
+   python3 -c "import json;print(json.load(open('.local/settings.json'))['clients']['browser'],end='')" | pbcopy
+   ```
+
+   If this reports `KeyError: 'browser'`, your settings predate the browser key. Add a `browser` entry with a new random key of at least 32 characters under `clients` in `.local/settings.json`, rerun `scripts/setup.py --url` with your existing address, and update the host's variables.
+3. Click the helper's icon. Enter your server's address as **Bridge address**, paste the **Browser key**, click **Connect** and allow access to that address.
+4. Optional: under Settings, turn on **Fill codes on every site** and approve Chrome's website access.
+
+To update, pull the repo and click reload on the helper's card in `chrome://extensions`. The saved connection survives. Do not use a source or phone ingest key as the browser reader key.
 
 The helper requests network access only to the configured bridge host and uses `activeTab` for explicit page filling. Its key never enters the login page. The background worker does not read browsing history. On permitted sites it checks the selected tab for a login code field; an isolated site script sends interaction timestamps, not credentials or phone numbers. Notifications are separately opt-in. The normal REST API is used; browser-origin `/mcp` remains blocked, with no broad CORS exception.
 

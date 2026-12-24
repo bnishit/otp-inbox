@@ -21,7 +21,7 @@ No hosted account or permanent code database. The core bridge needs no AI key; o
 
 ## Evidence and direction
 
-The maintainer's running pilot has an observed Blinkit automatic SMS login and an owner-reported successful Amazon purchase OTP test. The Amazon report is user confirmation, not an independently captured fill-and-submit trace. Local regression coverage is 87 Bun tests, with separate synthetic browser checks. Native OS banner delivery still needs a coordinated live check. This does not prove every website, bank, phone or client works.
+The maintainer's running pilot has an observed Blinkit automatic SMS login and an owner-reported successful Amazon purchase OTP test. The Amazon report is user confirmation, not an independently captured fill-and-submit trace. Local regression coverage is the Bun test suite, with separate synthetic browser checks. Native OS banner delivery still needs a coordinated live check. This does not prove every website, bank, phone or client works.
 
 A 60-message synthetic [benchmark](benchmarks/README.md) scored the existing parser 48/60 and a single AI Responses call 59/60 exact code-or-null results. It is one hand-written set, not live accuracy. The Decisions extraction and guarded-repair implementation is under validation; it is not activated on the maintainer instance. The earlier production pilot remains SMS observation only. Receipt categories, transaction lookups and named message automations are the [next product direction](docs/product-direction.md), not shipped actions.
 
@@ -49,8 +49,8 @@ Do the work, not just explain the steps. I will handle the phone taps.
    captured code in this deployment. Confirm the accounts/access I want before
    granting it. Do not buy services or accept new legal terms on my behalf.
 
-3. Check prerequisites, generate private config with scripts/setup.py, run the
-   tests and synthetic smoke check, then deploy one always-on replica behind
+3. Check prerequisites, run bun install, generate private config with
+   scripts/setup.py, run the tests and synthetic smoke check, then deploy one always-on replica behind
    HTTPS using my hosting account. Update the generated config to the public
    URL without rotating keys. Keep all secrets in ignored private files and
    runtime settings; never print them, paste them in chat or commit them.
@@ -76,7 +76,9 @@ Do the work, not just explain the steps. I will handle the phone taps.
    if available. For Instinct/Muse, follow their documented secure integration
    recipe; don't invent native support or remove authentication to connect.
 
-7. Install the unpacked Chrome helper when I want desktop filling. Reuse its
+7. Install the unpacked Chrome helper when I want desktop filling. Guide me
+   through Load unpacked, then connect it with my public URL and the browser
+   reader key, copied to my clipboard without printing it. Reuse an existing
    saved connection; explain the optional website permission and site opt-outs.
    Payment behavior defaults off: I choose it separately. AI extraction is also
    off unless I opt in to sending captured SMS/email text to OpenAI. Follow the browser and
@@ -97,7 +99,7 @@ finish independent work, then give me the exact remaining action. End with
 what is working, what was actually tested, what remains, and how to revoke it.
 ```
 
-Prefer manual setup? Start below, then choose your capture and agent guides.
+Already cloned it? Ask your agent to “set up OTP Inbox for me”; [AGENTS.md](AGENTS.md) gives it the order and the check for each part. Prefer manual setup? Follow that same table, starting below.
 
 ## Start here
 
@@ -106,6 +108,7 @@ Requires Bun, Python 3.10+ and Git.
 ```sh
 git clone https://github.com/bnishit/otp-inbox.git
 cd otp-inbox
+bun install --frozen-lockfile
 python3 scripts/setup.py --url http://127.0.0.1:8787 \
   --mailbox personal=you@example.com
 bun --env-file=.local/server.env run server.ts
