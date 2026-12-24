@@ -9,11 +9,12 @@ Install [Bun](https://bun.sh/docs/installation), Python 3.10+ and Git. Hosting m
 ```sh
 git clone https://github.com/bnishit/otp-inbox.git
 cd otp-inbox
+bun install --frozen-lockfile
 python3 scripts/setup.py --url http://127.0.0.1:8787 \
   --mailbox personal=you@example.com --mailbox work=you@company.example
 ```
 
-Mailbox names are your choice; omit both `--mailbox` flags for SMS only. Setup creates `.local/settings.json`, `.local/server.env`, per-agent connection files and personalized email collectors. These contain secrets, are ignored by Git and are written with mode 600. Re-running with an existing settings file preserves keys; do not delete it to change URL.
+Mailbox names are your choice; omit both `--mailbox` flags for SMS only. Setup creates `.local/settings.json`, `.local/server.env`, connection files with a separate reader key for the Chrome helper (`browser`) and each agent, and personalized email collectors. These contain secrets, are ignored by Git and are written with mode 600. Re-running with an existing settings file preserves keys; do not delete it to change URL.
 
 ## 2. Run and check locally
 
@@ -64,6 +65,7 @@ Put an HTTPS reverse proxy in front for phone/cloud access. This loopback bindin
 - [iPhone Shortcut](iphone.md)
 - [Android with Tasker](android.md)
 - [Gmail minute polling](gmail-polling.md), then optional [Gmail push](gmail-push.md)
+- [Chrome helper](browser-helper.md#install-or-update)
 - [Codex, Claude Code, Dot, Instinct, Muse and other clients](agents.md)
 
 Each agent uses its own reader key. Every reader has inbox-wide access; separate keys do not enforce per-mailbox restrictions. Never give a phone/mailbox ingest key to an agent.

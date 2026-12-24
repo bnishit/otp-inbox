@@ -49,7 +49,7 @@ def create(url,mailboxes,agents):
     return {'url':validate_url(url),'ingest_token':secrets.token_urlsafe(32),'clients':{a:secrets.token_urlsafe(32) for a in agents},'mailboxes':sources}
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--url',required=True);p.add_argument('--mailbox',action='append',default=[]);p.add_argument('--agents',default='codex,claude,dot,instinct,muse');p.add_argument('--settings',type=Path,default=DEFAULT)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--url',required=True);p.add_argument('--mailbox',action='append',default=[]);p.add_argument('--agents',default='browser,codex,claude,dot,instinct,muse');p.add_argument('--settings',type=Path,default=DEFAULT)
     args=p.parse_args()
     try:
         if args.settings.exists():
