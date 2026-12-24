@@ -1,6 +1,6 @@
 # Gmail flow 2: push, with polling backup
 
-Gmail → Google Pub/Sub → authenticated webhook → recent OTP scan. Keep [minute polling](gmail-polling.md) active: it is the fallback **and the heartbeat that drives daily watch renewal**. Push-only without a renewal scheduler is not supported by this starter.
+Gmail → Google Pub/Sub → authenticated webhook → recent OTP scan. Keep [minute polling](gmail-polling.md) active: it is the fallback **and the heartbeat that drives daily watch renewal**. It needs a host you control: a private ChatGPT Site refuses Google's push, so use polling there. Push-only without a renewal scheduler is not supported by this starter.
 
 ## 1. Google Cloud setup
 

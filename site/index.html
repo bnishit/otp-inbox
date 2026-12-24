@@ -187,14 +187,15 @@ Do the work, not just explain the steps. I will handle the phone taps.
    settings. Never use the maintainer&#x27;s inbox, accounts or credentials.
 
 2. Ask in one short batch only what you cannot discover: iPhone or Android,
-   which Gmail accounts I want connected, which agents I use, and hosting
-   preference/budget. Explain that connected reader agents can retrieve any
+   which Gmail accounts I want connected, which agents I use, and where
+   to host: ChatGPT Sites (needs a paid ChatGPT plan), Railway or Docker, or a
+   Claude artifact (email codes only, no SMS). Explain that connected reader agents can retrieve any
    captured code in this deployment. Confirm the accounts/access I want before
    granting it. Do not buy services or accept new legal terms on my behalf.
 
 3. Check prerequisites, run bun install, generate private config with
-   scripts/setup.py, run the tests and synthetic smoke check, then deploy one always-on replica behind
-   HTTPS using my hosting account. Update the generated config to the public
+   scripts/setup.py, run the tests and synthetic smoke check, then follow the
+   guide for the host I chose, using my own account. Update the generated config to the public
    URL without rotating keys. Keep all secrets in ignored private files and
    runtime settings; never print them, paste them in chat or commit them.
 

@@ -36,7 +36,7 @@ Create a shortcut named OTP Inbox:
 1. **Current Date → Format Date**, custom `yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX`.
 2. **Match Text** in **Shortcut Input**, pattern below.
 3. **Get Contents of URL**: `https://YOUR-DOMAIN/v1/sms`, method POST.
-4. Add header `Authorization: Bearer YOUR_SMS_WRITE_KEY` using `ingest_token` from your private settings.
+4. Add header `Authorization: Bearer YOUR_SMS_WRITE_KEY` using `ingest_token` from your private settings. On ChatGPT Sites, also add `OAI-Sites-Authorization: Bearer YOUR_SITE_KEY` using `site_token` from the same settings.
 5. JSON body: `message` = Matches, `received_at` = Formatted Date. Keep these as variables, not their names typed as strings.
 
 ```regex

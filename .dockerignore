@@ -1,7 +1,10 @@
 *
-!server.ts
-!mcp.ts
-!tools.json
+!*.ts
+*.test.ts
+!*.json
+!bun.lock
+!vendor/
 !email/
+email/*
 !email/gmail-push.ts
 !email/mail.js

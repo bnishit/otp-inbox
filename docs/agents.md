@@ -13,6 +13,8 @@ Login uses metadata lookup, wait, then claim. `otp_history` reads optional durab
 | Meta Muse | Custom Connector to private REST API | Official custom-connector route; recipe not device/account tested |
 | Other MCP clients | Stdio or authenticated `/mcp` | JSON POST transport, no SSE or built-in OAuth server |
 
+If your inbox is on ChatGPT Sites, local clients send the Site key automatically. Remote clients (Instinct, Muse, REST) must send it themselves as a second header, `OAI-Sites-Authorization: Bearer YOUR_SITE_KEY`; one that allows only a single header needs another host.
+
 Every reader key can access all captured mailboxes/SMS in that deployment. Names distinguish claims/revocation; they do not add mailbox-level authorization.
 
 ## Codex
@@ -52,13 +54,7 @@ Official: [Claude Code MCP](https://code.claude.com/docs/en/mcp).
 
 The tested connection used a **private ChatGPT Site** with its own plugin, not your laptop's stdio registration. Cloud agents cannot reach a Python process on your laptop through a local config file.
 
-This repository includes `adapters/sites/worker.js` and `scripts/build_sites.py`. It is a **tool-only adapter**, not the maintainer's live private dashboard. The adapter trusts identity headers supplied by Sites and **must not** be deployed as a standalone public Worker where callers can forge those headers.
-
-Use ChatGPT/Codex with Sites access and give it this setup brief:
-
-> Create a new owner-private Site named OTP Inbox for my own deployment. Use this repository's `adapters/sites/worker.js` and the shared `tools.json`. Generate with `python3 scripts/build_sites.py --project-id THE_NEW_SITE_ID`, then use the generated `.local/sites/server/index.js` Worker and `.openai/hosting.json`. Keep the Site owner-only. Set runtime secrets `OTP_BRIDGE_URL` to my HTTPS backend, `OTP_OWNER_EMAIL` to my signed-in owner email, and `OTP_AGENT_TOKEN` to my dedicated dot reader key from private settings. Do not put any secrets in source or chat. Publish through the supported Sites source/version workflow, then install/connect its generated private plugin. Test metadata only. Never use the maintainer's project IDs, domain or credentials.
-
-The build emits a Worker at `server/index.js` with `fetch(request, env)`; no dependencies or additional build step are needed. Sites project creation/publishing is account-dependent and uses the supported Sites tools, not a public unauthenticated deployment API. If Sites is unavailable in your account, this exact route is unavailable. A generic ChatGPT custom MCP connector may require OAuth; the bare `/mcp` endpoint here **does not implement OAuth**, so do not remove authentication to make it connect.
+Follow [ChatGPT Sites](chatgpt-sites.md). The Site can host the whole inbox, or run [tools only](chatgpt-sites.md#keep-your-inbox-elsewhere-use-sites-only-for-chatgpt) for an inbox hosted elsewhere. Then install the Site's generated private plugin and test metadata only. If Sites is unavailable in your account, this route is unavailable. A generic ChatGPT custom MCP connector may require OAuth; the bare `/mcp` endpoint here **does not implement OAuth**, so do not remove authentication to make it connect.
 
 Once the plugin tools appear, give the Dot [the standing instructions](../examples/agent-instructions.md) and ask it to save those for your own authorized workflows. New chats may need plugin selection or a tool refresh. Platform approvals still apply.
 

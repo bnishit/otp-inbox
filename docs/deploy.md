@@ -32,6 +32,14 @@ It creates one clearly synthetic, 30-second entry and checks capture, metadata-o
 
 ## 3. Host with HTTPS
 
+Pick one. All keep the inbox yours alone.
+
+| Host | Choose it when | Gives you |
+| --- | --- | --- |
+| [ChatGPT Sites](chatgpt-sites.md) | You have ChatGPT Plus, Pro, Business or Enterprise | SMS, Gmail polling, Chrome helper, all agents |
+| [Railway](#railway) or [Docker](#docker--another-always-on-host) | You want your own always-on server | Everything, including Gmail push and history |
+| [Claude artifact](claude-artifact.md) | You only need email codes, on a page | Gmail codes to copy; no SMS, helper or agents |
+
 ### Railway
 
 1. Fork this repository on GitHub, then create a Railway project from your fork. It uses the included Dockerfile and `railway.json`.
@@ -80,6 +88,7 @@ Each agent uses its own reader key. Every reader has inbox-wide access; separate
 | `GMAIL_PUSH_CONFIG` | Optional Gmail OAuth/Google Pub/Sub config; see push guide |
 | `OTP_AI_OPENROUTER_KEY` | Optional server-only OpenRouter key; used only when primary OpenAI credits are exhausted; same AI mode and limits |
 | `OTP_AUDIT_DATABASE_URL` | Optional Postgres URL for durable metadata history; use a private database with durable storage |
+| `OTP_STORAGE_KEY` | ChatGPT Sites only; encrypts messages in the Site's database |
 | `PORT` | Host port; default 8787 |
 
 Change private settings, run setup again without `--mailbox`, and update the host's variables to apply config edits. A redeploy resets inbox memory and claims. Configured Postgres audit history survives; its tables are created on startup. On Railway, add Postgres with a volume and reference its `DATABASE_URL` in `OTP_AUDIT_DATABASE_URL`. A configured database must be reachable before the bridge starts. Receipt/claim audit writes must succeed before acceptance or secret release. Local agent config uses `credentials_file` relative to its own config; `OTP_INBOX_TOKEN` in the process environment overrides that file.

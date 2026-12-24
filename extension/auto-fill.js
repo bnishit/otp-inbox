@@ -1,5 +1,5 @@
 import {parse} from './domain.js';
-import {bridgeOrigin,connectionStore,fillLoginCode} from './core.js';
+import {bridgeOrigin,bridgeHeaders,connectionStore,fillLoginCode} from './core.js';
 const running=new Set();
 // A rough, honest estimate: unlock phone, find the message, type the digits, press Verify.
 export const SECONDS_SAVED_PER_CODE=20;
@@ -67,7 +67,7 @@ export async function automaticFill(message,sender) {
     // While you wait for the text, Chrome's on-device AI guesses which box is the code box. Nothing leaves the laptop.
     const suggesting=pick?chrome.scripting.executeScript({target,func:suggestCodeBox}).then(result=>result[0]?.result||null,()=>null):null;
     const request=async(path,body,seconds=10)=>{
-      const response=await fetch(connection.origin+path,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+connection.token},body:JSON.stringify(body),credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(seconds*1000)});
+      const response=await fetch(connection.origin+path,{method:'POST',headers:bridgeHeaders(connection),body:JSON.stringify(body),credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(seconds*1000)});
       if(!response.ok)throw Error('unavailable');return response.json();
     };
     // A saved site rule wins; otherwise use what the page says next to the box (phone vs email).

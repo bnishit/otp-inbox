@@ -9,6 +9,9 @@ export function bridgeOrigin(value) {
       (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname)))) throw new UserMessage('Use an HTTPS bridge address, without a path.');
   return url.origin;
 }
+// A private ChatGPT Site needs its own key first; other hosts never get one.
+export const bridgeHeaders = connection => ({'content-type':'application/json',authorization:'Bearer '+connection.token,
+  ...(connection.siteToken?{'OAI-Sites-Authorization':'Bearer '+connection.siteToken}:{})});
 
 export function safeLink(claim, item, targetOrigin) {
   if (claim.secret_type !== 'link' || typeof claim.link !== 'string') throw new UserMessage('This is not a sign-in link.');

@@ -1,5 +1,5 @@
 import {automaticFill,registerAutomaticSites} from './auto-fill.js';
-import {bridgeOrigin,connectionStore} from './core.js';
+import {bridgeOrigin,bridgeHeaders,connectionStore} from './core.js';
 import {inboxItems,arrivals} from './inbox.js';
 const alarm='otp-inbox-refresh';
 let running=null;
@@ -15,7 +15,7 @@ async function updateInbox() {
     }
     try {
       const origin=bridgeOrigin(connection.origin);
-      const response=await fetch(origin+'/v1/recent',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+connection.token},body:JSON.stringify({max_age_seconds:600,include_claimed:true}),signal:AbortSignal.timeout(30000),credentials:'omit',redirect:'error',cache:'no-store'});
+      const response=await fetch(origin+'/v1/recent',{method:'POST',headers:bridgeHeaders(connection),body:JSON.stringify({max_age_seconds:600,include_claimed:true}),signal:AbortSignal.timeout(30000),credentials:'omit',redirect:'error',cache:'no-store'});
       if(!response.ok)throw Error(response.status===401?'reauth':'unavailable');
       const result=await response.json(),items=inboxItems(result.items),state=arrivals(items,arrivalState);
       const current=await (await connectionStore()).get('connection');

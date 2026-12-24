@@ -32,5 +32,17 @@ class SetupTest(unittest.TestCase):
         for u in ['http://public.example.test','https://user:password@example.test','https://example.test/path','https://example.test/?key=x']:
             with self.assertRaises(ValueError):setup.validate_url(u)
         with self.assertRaises(ValueError):setup.create('https://example.test',['a=x@example.test','b=x@example.test'],['codex'])
+    def test_site_key_reaches_every_client_and_is_dropped_when_the_host_changes(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'settings.json';c=setup.create('https://site.example.test',['personal=owner@example.test'],['codex'])
+            setup.move(c,'https://site.example.test','s'*40);setup.render(c,path);storage=c['storage_key']
+            files=[Path(d)/'agents/codex.env',Path(d)/'email/personal/Code.gs']
+            for f in files:self.assertIn('s'*40,f.read_text())
+            self.assertNotIn('s'*40,(Path(d)/'server.env').read_text())
+            setup.move(c,'https://site.example.test/');self.assertIn('site_token',c)
+            setup.move(c,'https://other.example.test');setup.render(c,path)
+            for f in files:self.assertNotIn('s'*40,f.read_text())
+            self.assertEqual(c['storage_key'],storage)
+            with self.assertRaises(ValueError):setup.move(c,'https://site.example.test','two words here!!')
 
 if __name__=='__main__':unittest.main()

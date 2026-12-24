@@ -2,7 +2,7 @@ import {test,expect} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {parse} from './domain.js';
 import {automaticCandidate,automaticRule,formatSaved,offerCandidate,siteOf} from './auto-fill.js';
-import {bridgeOrigin,fillLoginCode} from './core.js';
+import {bridgeOrigin,bridgeHeaders,fillLoginCode} from './core.js';
 const now=Date.now(),since=now-1000,rule={service:'Blinkit',channel:'sms',account:null};
 const item=(id='sms')=>({id,secret_type:'code',channel:'sms',account:null,status:'available',received_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString()});
 test('automatic fill needs one fresh code; review-only, duplicate, expired and wrong-account entries cannot be guessed',()=>{
@@ -20,7 +20,7 @@ function fixture(options:any={}) {
  const store={get:async()=>state};
  const fetcher=async(url:string,init:any)=>{calls.push(['fetch',url,JSON.parse(init.body)]);if(url.endsWith('/v1/claim')){if(options.navigate)active={id:1,url:'https://other.example.test/'};if(options.disconnect)delete state.connection;const body=JSON.parse(init.body);return Response.json({...(options.items||[item()]).find((i:any)=>i.id===body.id),code:options.codes?.[body.id]??'1357',...options.claim});}return Response.json({items:options.items||[item()]});};
  const source=readFileSync(new URL('./auto-fill.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replaceAll('export ','');
- const fn=new Function('chrome','fetch','connectionStore','bridgeOrigin','fillLoginCode','automaticRule','parse',source+'\nreturn automaticFill;')(chrome,fetcher,async()=>({...store,set:async(v:any)=>Object.assign(state,v)}),bridgeOrigin,fillLoginCode,automaticRule,parse);
+ const fn=new Function('chrome','fetch','connectionStore','bridgeOrigin','bridgeHeaders','fillLoginCode','automaticRule','parse',source+'\nreturn automaticFill;')(chrome,fetcher,async()=>({...store,set:async(v:any)=>Object.assign(state,v)}),bridgeOrigin,bridgeHeaders,fillLoginCode,automaticRule,parse);
  return {state,session,calls,run:()=>fn({requestAt:since},sender)};
 }
 test('opted-in active login fills the exact document once without a watch or manual fill click',async()=>{

@@ -1,4 +1,4 @@
-import {bridgeOrigin,safeLink,fillLoginCode,UserMessage,connectionStore} from './core.js';
+import {bridgeOrigin,bridgeHeaders,safeLink,fillLoginCode,UserMessage,connectionStore} from './core.js';
 import {automaticRule,formatSaved,SECONDS_SAVED_PER_CODE} from './auto-fill.js';
 import {isAmbiguous} from './inbox.js';
 const $=id=>document.getElementById(id);
@@ -12,7 +12,7 @@ const host=origin=>new URL(origin).hostname.replace(/^www\./,'');
 
 async function request(path,data) {
   if(!connection)throw new UserMessage('Connect your bridge first.');
-  const response=await fetch(connection.origin+path,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+connection.token},body:JSON.stringify(data),signal:AbortSignal.timeout(30000),redirect:'error',credentials:'omit',cache:'no-store'});
+  const response=await fetch(connection.origin+path,{method:'POST',headers:bridgeHeaders(connection),body:JSON.stringify(data),signal:AbortSignal.timeout(30000),redirect:'error',credentials:'omit',cache:'no-store'});
   if(!response.ok)throw new UserMessage(response.status===401?'The bridge key was refused. Reconnect.':response.status===409?'This code is gone or needs review. Ask the site for a new one.':'Cannot reach the bridge. Try again.');
   return response.json();
 }
@@ -80,12 +80,12 @@ async function refresh(){if(connection)try{await chrome.runtime.sendMessage({typ
 $('connect-form').onsubmit=async event=>{
   event.preventDefault();
   try{
-    const origin=bridgeOrigin($('bridge').value.trim()),token=$('token').value.trim();
+    const origin=bridgeOrigin($('bridge').value.trim()),token=$('token').value.trim(),siteToken=$('site-token').value.trim();
     if(token.length<32)throw new UserMessage('The browser key needs at least 32 characters.');
     if(!await chrome.permissions.request({origins:[origin+'/*']}))throw new UserMessage('Chrome did not allow access to the bridge.');
-    connection={origin,token};
+    connection={origin,token,...(siteToken?{siteToken}:{})};
     try{await request('/v1/recent',{max_age_seconds:1,service:'bridge-connection-check'});}catch(error){connection=null;throw error;}
-    await store.set({connection});$('token').value='';say('Connected.');await refresh();
+    await store.set({connection});$('token').value=$('site-token').value='';say('Connected.');await refresh();
   }catch(error){fail(error,'Could not connect. Check the address and key.');}
 };
 $('everywhere').onchange=async event=>{

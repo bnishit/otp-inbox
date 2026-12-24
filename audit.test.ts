@@ -1,5 +1,5 @@
 import {test, expect} from 'bun:test';
-import {createBridge} from './server';
+import {createBridge} from './bridge';
 import {createAuditStore, type AuditStore, type AuditEvent} from './audit';
 import {createMcp} from './mcp';
 

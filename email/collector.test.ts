@@ -1,11 +1,11 @@
 import {test,expect} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {parseOtp} from '../server';
+import {parseOtp} from '../bridge';
 function fixture(email='owner@example.test',mails:any[]=[])  {
   const posts:any[]=[];let triggers=0;
   const context:any={ScriptApp:{getOAuthToken:()=> 'synthetic-oauth',getProjectTriggers:()=>triggers?[{getHandlerFunction:()=> 'pollOtpInbox'}]:[],newTrigger:()=>({timeBased:()=>({everyMinutes:()=>({create:()=>triggers++})})})},LockService:{getUserLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},CacheService:{getUserCache:()=>({get:()=>null,put:()=>{}})},UrlFetchApp:{fetch:(url:any,options:any)=>{if(url.startsWith('https://gmail.googleapis.com/'))return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(url.endsWith('/profile')?{emailAddress:email}:url.includes('/messages?')?{messages:mails.map(m=>({id:m.id}))}:mails.find(m=>new URL(url).pathname.endsWith('/'+m.id)))};posts.push({url,...options});return {getResponseCode:()=>200,getContentText:()=>'{"accepted":true}'};}},Utilities:{base64DecodeWebSafe:(data:string)=>{if(data.length%4)throw Error('padding required');return Buffer.from(data,'base64url');},newBlob:(data:any)=>({getDataAsString:()=>data.toString('utf8')})}};
-  const source=readFileSync(new URL('./collector.gs',import.meta.url),'utf8').replace('__ENDPOINT_JSON__','"https://inbox.example.test"').replace('__ACCOUNT_JSON__','"owner@example.test"').replace('__TOKEN_JSON__','"synthetic-write-only-key"');
+  const source=readFileSync(new URL('./collector.gs',import.meta.url),'utf8').replace('__ENDPOINT_JSON__','"https://inbox.example.test"').replace('__ACCOUNT_JSON__','"owner@example.test"').replace('__HEADERS_JSON__','{"Authorization":"Bearer synthetic-write-only-key"}');
   vm.createContext(context);vm.runInContext(source,context);return {context,posts,getTriggers:()=>triggers};
 }
 test('email excerpts keep exact codes and omit unrelated footer text',()=>{

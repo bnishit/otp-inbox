@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseOtp, createBridge } from './server';
+import { parseOtp, createBridge } from './bridge';
 
 const ingest = 'i'.repeat(40), codex = 'c'.repeat(40), claude = 'a'.repeat(40);
 function fixture() {

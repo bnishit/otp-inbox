@@ -1,6 +1,6 @@
 # Tool and HTTP API
 
-All data endpoints are authenticated JSON POSTs. Send `Authorization: Bearer KEY` and `Content-Type: application/json`. `/health` is unauthenticated liveness. No CORS/browser token flow is provided. Never put a key in a URL.
+All data endpoints are authenticated JSON POSTs. Send `Authorization: Bearer KEY` and `Content-Type: application/json`. `/health` is unauthenticated liveness. No CORS/browser token flow is provided. Never put a key in a URL. A private ChatGPT Site also needs `OAI-Sites-Authorization: Bearer SITE_KEY` on every request, including `/health`.
 
 ## Agent tools
 
@@ -38,7 +38,7 @@ Accepted capture returns an ID and expiry. Duplicate, stale, expired or unrecogn
 
 Claim errors include `not_found_or_expired` (404), `claimed_by_another_agent`, `service_mismatch` and `ambiguous_code_requires_review` (409). Same-client claim retries work until expiry. Recent returns ready, waiting, ambiguous or needs_review. Link-specific review errors include unsupported_login_link, unverified_sender, multiple_login_links and multiple_secret_types. Never log response bodies from claim.
 
-Limits: 8KB logical request body, 500 entries, 1000 duplicate hashes, 100 results per lookup; upstream host/proxy limits also apply. No durable queue or global rate limit. Use one server replica. The ten-minute inbox retention does not guarantee the login service will still accept a code.
+Limits: 8KB logical request body, 500 entries, 1000 duplicate hashes, 100 results per lookup; upstream host/proxy limits also apply. No durable queue or global rate limit. Use one server replica (a ChatGPT Site shares one database, so this does not apply there). The ten-minute inbox retention does not guarantee the login service will still accept a code.
 
 ## Sign-in links and recipient identity
 
