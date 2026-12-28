@@ -1,0 +1,62 @@
+# Spending inbox
+
+**Status: built and tested on made-up messages only.** It is not connected to a phone, mailbox or live server, and has not been tried with ChatGPT or another agent app.
+
+It turns bank messages into a list of payments, shows them on a dashboard, and lets an agent ask you about the ones it can't sort.
+
+## Try it with made-up payments
+
+```sh
+bun run spending/demo.ts
+```
+
+Open the address it prints and enter the dashboard key for that run. Nothing is saved when you stop it.
+
+## How it stays apart from login codes
+
+It is a second service with its own address, database tables and keys. It never loads the login-code store, and the two sets of keys don't open each other's service.
+
+| Key | Can do |
+| --- | --- |
+| Capture | Add a bank message. Cannot read anything |
+| Agent, one for each | Use the four tools below. Cannot export or delete |
+| Dashboard | See, correct, export and delete payments |
+
+A message carrying a login or payment code is refused. Message text is never stored: only the amount, merchant, date, last four digits, category, your label, and a hash used to notice repeats. Payments are deleted 90 days after they arrive; change `SPENDING_RETENTION_DAYS` to keep them for longer or shorter.
+
+**What an agent's provider sees.** Reading messages uses fixed rules, with no AI. But when an agent such as ChatGPT answers a question about spending, its provider receives the amounts, merchants, dates, categories, labels and account names (bank, type and last four digits) the agent looked up.
+
+## Agent tools
+
+Remote MCP at `/mcp`, as authenticated JSON POST like the [login-code tools](api.md).
+
+| Tool | What it does |
+| --- | --- |
+| `spending_summary` | One month's totals by category, account, payment method and merchant, the month before up to the same day, and tips |
+| `spending_list` | Payments, filtered by day, category, merchant, account or method, or only what arrived since the last check |
+| `spending_questions` | Payments waiting for your explanation |
+| `spending_answer` | Saves your answer to one waiting question. The only tool that changes anything |
+
+An answer fills a gap; it can't overwrite an amount or date the bank stated. The first answer closes the question on the dashboard and for every agent. A category you give for a merchant is used for its other waiting payments and its next ones. It is remembered after the payments themselves are deleted; **Delete everything** forgets it. You can correct any category on the dashboard.
+
+## How messages are read
+
+`spending/receipts.ts` returns the kind (`spent`, `received`, `refund` or `transfer`), amount, currency, merchant, date and a suggested category.
+
+- Anything the message does not state clearly is asked about, never guessed. With no date in the message, the arrival day in India is used.
+- Failed, requested, upcoming and due payments are ignored. Paying your own card bill is a `transfer`, so purchases are not counted twice.
+- The same message sent twice counts once. So do a text and an email about one payment, matched by amount, day and account.
+- Totals leave out payments with an unclear amount and say how many. Currencies are never added together.
+
+Examples in `spending/receipt-examples.json` are made up, based on published descriptions of Indian bank alerts. They do not prove that any real bank's messages work. Add a made-up version of a failing format there before changing a rule.
+
+## Run it
+
+```sh
+python3 scripts/setup_spending.py --agent chatgpt
+bun --env-file=.local/spending.env run spending/server.ts
+```
+
+This keeps payments in `.local/spending.sqlite`. When hosted, set `SPENDING_DATABASE_URL` to a private Postgres database, use HTTPS and run one copy. The Docker image includes the service: start it with `bun run spending/server.ts`. On Railway, deploy the repository as a second service with `spending/railway.json` as its config file. Give it its own database and database user, so it can't read the login-code history. It is a separate service because the login-code server is already at the size limit for a Railway Function.
+
+`POST /v1/message` with the capture key takes `message`, `received_at` (ISO time) and `source` (`sms` or `email`). Messages more than seven days old are refused. To bring in history, send older messages the same way to `/v1/import` with the dashboard key, as far back as payments are kept. Phone and mailbox capture for bank messages is not set up yet.

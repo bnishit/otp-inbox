@@ -1,0 +1,138 @@
+// Reads one bank message into a receipt with fixed rules. Web APIs only: no Bun or Node imports, no AI and no network.
+// A detail the message does not state clearly is null and listed in `needs`, so a person can be asked. Never guess.
+import {withoutUrls} from '../login';
+
+// The calendar day in India for a moment in time.
+export const india = (time: number) => new Date(time + 5.5 * 3_600_000).toISOString().slice(0, 10);
+export type Need = 'amount' | 'merchant' | 'date' | 'category';
+export type Method = 'credit card' | 'debit card' | 'card' | 'UPI' | 'bank transfer' | 'autopay' | 'wallet' | 'cash machine' | 'bank account';
+export type Receipt = {
+  status: 'read' | 'unsure'; kind: 'spent' | 'received' | 'refund' | 'transfer'; amount: string | null; currency: string | null;
+  merchant: string | null; date: string | null; date_source: 'message' | 'arrival' | null; last4: string | null;
+  bank: string | null; method: Method;
+  category: string | null; needs: Need[];
+};
+export type Ignored = { status: 'ignored'; reason: 'login_code' | 'not_completed' | 'not_a_receipt' };
+
+// First match wins. A category is a suggestion; an unknown name has none.
+const CATEGORIES: [string, RegExp][] = [
+  ['Cash', /^atm\b/i],
+  ['Groceries', /\b(?:big ?basket|blinkit|zepto|instamart|grofers|dmart|jiomart|reliance (?:fresh|smart))\b/i],
+  ['Food', /\b(?:swiggy|zomato|domino'?s|mcdonald'?s|kfc|starbucks|pizza|restaurant|cafe)\b/i],
+  ['Travel', /\b(?:uber|ola|rapido|irctc|indigo|air india|makemytrip|redbus|goibibo|fastag|metro)\b/i],
+  ['Fuel', /\b(?:indian ?oil|iocl|hpcl|bpcl|bharat petroleum|hindustan petroleum|petrol)\b/i],
+  ['Entertainment', /\b(?:netflix|spotify|hotstar|bookmyshow|pvr|inox|youtube)\b/i],
+  ['Bills', /\b(?:airtel|jio|vodafone|bsnl|electricity|broadband|tata power|bescom|insurance)\b/i],
+  ['Health', /\b(?:apollo|pharmeasy|1mg|netmeds|pharmacy|hospital|clinic)\b/i],
+  ['Loans', /\b(?:emi|loan)\b/i],
+  ['Shopping', /\b(?:amazon|flipkart|myntra|ajio|nykaa|meesho|croma|decathlon|ikea)\b/i],
+];
+const CODE = /\b(?:otp|one[ -]?time (?:password|passcode|pin|code)|verification code|security code|authentication code|passcode|login code)\b/i;
+// "Never share your OTP" is ordinary receipt advice; the rest of the message decides.
+const CODE_ADVICE = /\b(?:do not|don'?t|never|not to)\s+(?:share|disclose|reveal|give)\b[^.\n!]*/ig;
+const UNFINISHED = /\b(?:will|shall|to|would) be (?:auto[ -]?)?(?:debited|deducted|charged|paid|credited|refunded)\b|\b(?:failed|declined|unsuccessful|rejected|not (?:been )?(?:processed|completed|successful)|could not|requested|requesting|is due|due (?:on|date|by)|overdue|pending|scheduled|upcoming)\b/i;
+// Paying your own card bill is not new spending or income; the purchases were already counted.
+const CARD_BILL = /\bpayment\b[^.\n]{0,60}\breceived\b[^.\n]{0,40}\bcredit card\b|\b(?:towards|for|to) (?:your )?(?:[a-z]+ bank )?credit card (?:bill|payment|dues)\b/i;
+// An offer names the deal before any amount; a receipt may still carry an advert at the end.
+const OFFER = /\b(?:pre-?approved|congratulations|offer|apply now|eligible|get|win|earn)\b/i;
+const OUT = /\b(?:money transfer|(?:txn|transaction)\b[^.\n]{0,30}(?:rs\.?|inr|₹)\s*\d[\d,.]*[^\n]{0,60}\b(?:card|a\/c)|(?:wdl|withdrawal) of|payment\b[^\n]{0,60}\b(?:succeeded|successful)|spent|debited|deducted|withdrawn|charged|sent|paid|purchase of|(?:card|a\/c)\b[^.\n]{0,40}\bused for)\b/i;
+const IN = /\b(?:credited|received|deposited)\b/i;
+const BACK = /\b(?:refund(?:ed)?|revers(?:ed|al)|cashback)\b/i;
+const MONEY = /(?:\b(INR|USD|EUR|GBP|AED|SGD)|\b(Rs)\.?|(₹)|(\$))\s*(\d[\d,]*(?:\.\d{1,2})?)(?![\d,]*\.?\d)/ig;
+const HOLDING = /\b(?:bal(?:ance)?|lmt|limit|outstanding|o\/s)\b(?:\s+(?:is|in|of|as|on|a\/c|now))*[\s:.;-]*$/i;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const DATE = /\b(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})[-/. ]?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[-/. ,]*(\d{4}|\d{2})|(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2}))(?!\d)/ig;
+const DAY = 86_400_000;
+
+function amountOf(text: string) {
+  const found = new Map<string, { amount: string; currency: string }>();
+  for (const m of text.matchAll(MONEY)) {
+    if (HOLDING.test(text.slice(0, m.index))) continue;
+    // "Rs.1.5 lakh" is not 1.50.
+    if (/^\s*(?:lakhs?|lacs?|crores?|cr|k|mn)\b/i.test(text.slice(m.index! + m[0].length))) return null;
+    const [whole, paise = ''] = m[5].replace(/,/g, '').split('.');
+    const amount = `${BigInt(whole)}.${paise.padEnd(2, '0')}`;
+    const currency = m[1]?.toUpperCase() || (m[4] ? 'USD' : 'INR');
+    found.set(currency + amount, { amount, currency });
+  }
+  // SBI writes "debited by 180.0" with no currency.
+  if (!found.size) {
+    const bare = text.match(/\b(?:debited|credited) by (\d[\d,]*(?:\.\d{1,2})?)(?=\s)/i)?.[1];
+    if (bare) { const [whole, paise = ''] = bare.replace(/,/g, '').split('.'); return { amount: `${BigInt(whole)}.${paise.padEnd(2, '0')}`, currency: 'INR' }; }
+  }
+  const values = [...found.values()];
+  return values.length === 1 && Number(values[0].amount) > 0 ? values[0] : null;
+}
+
+function dateOf(text: string, received: number): Pick<Receipt, 'date' | 'date_source'> {
+  const dates = new Set<string | null>();
+  for (const m of text.matchAll(DATE)) {
+    const year = Number(m[1] || m[6] || m[9]), month = m[5] ? MONTHS.indexOf(m[5].toLowerCase()) + 1 : Number(m[2] || m[8]), day = Number(m[3] || m[4] || m[7]);
+    const time = Date.UTC(year < 100 ? 2000 + year : year, month - 1, day), date = new Date(time);
+    // Impossible, future or months-old dates are misreadings, not receipts for that day.
+    dates.add(date.getUTCDate() === day && date.getUTCMonth() === month - 1 && time <= received + DAY && time >= received - 60 * DAY ? date.toISOString().slice(0, 10) : null);
+  }
+  if (!dates.size) return { date: india(received), date_source: 'arrival' };
+  const [only] = dates;
+  return dates.size === 1 && only ? { date: only, date_source: 'message' } : { date: null, date_source: null };
+}
+
+const NAME = "(@?[A-Z0-9][A-Z0-9 &'@._*/-]{1,48}?)";
+const END = String.raw`(?=\s*(?:[;,\n(]|\.(?:\s|$|[A-Z])|$|\b(?:on|dt|ref(?:no)?|upi|thru|through|via|using|from|by|avl|bal|not|if|credited|at|to your|succeeded|successful|was|is|has)\b))`;
+const OWN = /^(?:(?:your|you|a\/?c|acct|account|card|upi|neft|imps|rtgs)\b|(?:[a-z]+ ){0,3}(?:bank|card|a\/c)\b|\d+$|block\b|\d{1,2}[-/ ]?(?:\d|[a-z]{3}))/i;
+function merchantOf(text: string, kind: Receipt['kind']) {
+  if (/\b(?:withdrawn|wdl|withdrawal|ATM)\b/i.test(text) && kind === 'spent') return 'ATM';
+  const lead = kind === 'spent' ? ['at', 'trf to', 'to', 'towards', 'for', 'on'] : ['from', 'by', 'at'];
+  const names = lead.map(word => String.raw`\b${word}\s+${NAME}${END}`);
+  // ICICI: "debited for Rs 598.10 on 02-Dec-26; Dominos Pizza credited."
+  if (kind === 'spent') names.unshift(String.raw`;\s*${NAME}\s+credited\b`);
+  names.push(String.raw`\b(?:VPA|Info:)\s*${NAME}${END}`);
+  // Axis puts the merchant alone on the line after the date.
+  if (kind === 'spent') names.push(String.raw`\bIST\s*\n\s*${NAME}\s*(?=\n)`);
+  for (const pattern of names) for (const m of text.matchAll(new RegExp(pattern, 'ig'))) {
+    const name = m[1].trim().replace(/^@?(?:VPA |UPI_)/i, '').replace(/[.\-\s]+$/, '');
+    if (name.length > 1 && !OWN.test(name) && !/^(?:rs|inr|usd)\b/i.test(name)) return name;
+  }
+  return null;
+}
+
+const BANKS: [string, RegExp][] = [['HDFC', /\bhdfc/i], ['ICICI', /\bicici/i], ['SBI', /\b(?:sbi|state bank of india)/i], ['Axis', /\baxis\b/i], ['Kotak', /\bkotak/i], ['PNB', /\b(?:pnb|punjab national)/i],
+  ['Bank of Baroda', /\b(?:bob|bank of baroda)/i], ['Canara', /\bcanara/i], ['Union Bank', /\bunion bank/i], ['IDFC First', /\bidfc/i], ['IndusInd', /\bindusind/i], ['Yes Bank', /\byes ?bank/i], ['Federal', /\bfederal bank/i],
+  ['RBL', /\brbl/i], ['AU', /\bau (?:small|bank)/i], ['HSBC', /\bhsbc/i], ['Standard Chartered', /\b(?:standard chartered|scb)\b/i], ['American Express', /\b(?:amex|american express)/i], ['OneCard', /\bonecard/i]];
+// The first bank named is the owner's. A UPI address such as shop@okhdfcbank names the other side's bank, so it is skipped.
+const bankOf = (text: string) => BANKS.map(([name, words]) => ({ name, at: text.search(words) })).filter(b => b.at >= 0).sort((a, b) => a.at - b.at)[0]?.name ?? null;
+function methodOf(text: string, kind: Receipt['kind']): Method {
+  if (kind === 'transfer') return 'bank account';
+  if (/\b(?:withdrawn|wdl|withdrawal|ATM)\b/i.test(text)) return 'cash machine';
+  if (/\bcredit card\b/i.test(text)) return 'credit card';
+  if (/\bdebit card\b/i.test(text)) return 'debit card';
+  if (/\bcard\b/i.test(text)) return 'card';
+  if (/\bwallet\b/i.test(text)) return 'wallet';
+  if (/\b(?:upi|vpa)\b|@[a-z]/i.test(text)) return 'UPI';
+  if (/\b(?:neft|imps|rtgs)\b/i.test(text)) return 'bank transfer';
+  if (/\b(?:autopay|auto[- ]?debit(?:ed)?|ach|nach|mandate|standing instruction)\b/i.test(text)) return 'autopay';
+  return 'bank account';
+}
+
+export function parseReceipt(message: string, received: number, sender = ''): Receipt | Ignored {
+  const text = withoutUrls(message.normalize('NFKC')).replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').trim();
+  const body = text.replace(CODE_ADVICE, ' ');
+  // Checked first: a message that delivers a code belongs to the ten-minute inbox and must never be stored as a receipt.
+  if (CODE.test(body)) return { status: 'ignored', reason: 'login_code' };
+  if (UNFINISHED.test(body)) return { status: 'ignored', reason: 'not_completed' };
+  const offer = body.search(OFFER), firstMoney = body.search(MONEY);
+  if (offer >= 0 && (firstMoney < 0 || offer < firstMoney)) return { status: 'ignored', reason: 'not_a_receipt' };
+  const kind = CARD_BILL.test(body) ? 'transfer' : BACK.test(body) ? 'refund' : OUT.test(body) ? 'spent' : IN.test(body) ? 'received' : null;
+  const hasMoney = firstMoney >= 0 || /\b(?:debited|credited) by \d/i.test(body);
+  const isBank = /\b(?:a\/?c|acct|account|card|upi|bank|neft|imps|wallet)\b/i.test(body);
+  if (!kind || !hasMoney || !isBank) return { status: 'ignored', reason: 'not_a_receipt' };
+  const money = amountOf(body), merchant = kind === 'transfer' ? null : merchantOf(body, kind), when = dateOf(body, received);
+  const category = merchant ? CATEGORIES.find(([, names]) => names.test(merchant))?.[0] ?? null : null;
+  const last4 = body.match(/\b(?:a\/?c|acct|account|card)\b(?:\s*(?:no\.?|number|ending|with|in))*\s*[*xX]*\s*(\d{4})(?!\d)/i)?.[1] ?? null;
+  const needs: Need[] = [];
+  if (!money) needs.push('amount');
+  if (!merchant && kind !== 'transfer') needs.push('merchant');
+  if (!when.date) needs.push('date');
+  if (!category && kind !== 'received' && kind !== 'transfer') needs.push('category');
+  return { status: needs.length ? 'unsure' : 'read', kind, amount: money?.amount ?? null, currency: money?.currency ?? null, merchant, ...when, last4, bank: bankOf(body.replace(/\S+@\S+/g, ' ')) ?? bankOf(sender), method: methodOf(body, kind), category, needs };
+}
