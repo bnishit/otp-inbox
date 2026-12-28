@@ -24,7 +24,7 @@ It is a second service with its own address, database tables and keys. It never 
 
 A message carrying a login or payment code is refused. Message text is never stored: only the amount, merchant, date, last four digits, category, your label, and a hash used to notice repeats. Payments are deleted 90 days after they arrive; change `SPENDING_RETENTION_DAYS` to keep them for longer or shorter.
 
-**What an agent's provider sees.** Reading messages uses fixed rules, with no AI. But when an agent such as ChatGPT answers a question about spending, its provider receives the amounts, merchants, dates, categories and labels the agent looked up. Agents do not get the last four digits.
+**What an agent's provider sees.** Reading messages uses fixed rules, with no AI. But when an agent such as ChatGPT answers a question about spending, its provider receives the amounts, merchants, dates, categories, labels and account names (bank, type and last four digits) the agent looked up.
 
 ## Agent tools
 
@@ -32,12 +32,12 @@ Remote MCP at `/mcp`, as authenticated JSON POST like the [login-code tools](api
 
 | Tool | What it does |
 | --- | --- |
-| `spending_summary` | One month's totals by category, and the month before up to the same day |
-| `spending_list` | Payments, filtered by day, category or merchant |
+| `spending_summary` | One month's totals by category, account, payment method and merchant, the month before up to the same day, and tips |
+| `spending_list` | Payments, filtered by day, category, merchant, account or method, or only what arrived since the last check |
 | `spending_questions` | Payments waiting for your explanation |
 | `spending_answer` | Saves your answer to one waiting question. The only tool that changes anything |
 
-An answer fills a gap; it can't overwrite an amount or date the bank stated. The first answer closes the question on the dashboard and for every agent. A category you give for a merchant is used for its other waiting payments and its next ones. You can correct any category on the dashboard.
+An answer fills a gap; it can't overwrite an amount or date the bank stated. The first answer closes the question on the dashboard and for every agent. A category you give for a merchant is used for its other waiting payments and its next ones. It is remembered after the payments themselves are deleted; **Delete everything** forgets it. You can correct any category on the dashboard.
 
 ## How messages are read
 
@@ -59,4 +59,4 @@ bun --env-file=.local/spending.env run spending/server.ts
 
 This keeps payments in `.local/spending.sqlite`. When hosted, set `SPENDING_DATABASE_URL` to a private Postgres database, use HTTPS and run one copy. The Docker image includes the service: start it with `bun run spending/server.ts`. It is a separate service because the login-code server is already at the size limit for a Railway Function.
 
-`POST /v1/message` with the capture key takes `message`, `received_at` (ISO time) and `source` (`sms` or `email`). Messages more than seven days old are refused. Phone and mailbox capture for bank messages is not set up yet.
+`POST /v1/message` with the capture key takes `message`, `received_at` (ISO time) and `source` (`sms` or `email`). Messages more than seven days old are refused. To bring in history, send older messages the same way to `/v1/import` with the dashboard key, as far back as payments are kept. Phone and mailbox capture for bank messages is not set up yet.

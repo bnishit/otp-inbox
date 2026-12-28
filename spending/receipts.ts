@@ -5,9 +5,11 @@ import {withoutUrls} from '../login';
 // The calendar day in India for a moment in time.
 export const india = (time: number) => new Date(time + 5.5 * 3_600_000).toISOString().slice(0, 10);
 export type Need = 'amount' | 'merchant' | 'date' | 'category';
+export type Method = 'credit card' | 'debit card' | 'card' | 'UPI' | 'bank transfer' | 'autopay' | 'wallet' | 'cash machine' | 'bank account';
 export type Receipt = {
   status: 'read' | 'unsure'; kind: 'spent' | 'received' | 'refund' | 'transfer'; amount: string | null; currency: string | null;
   merchant: string | null; date: string | null; date_source: 'message' | 'arrival' | null; last4: string | null;
+  bank: string | null; method: Method;
   category: string | null; needs: Need[];
 };
 export type Ignored = { status: 'ignored'; reason: 'login_code' | 'not_completed' | 'not_a_receipt' };
@@ -94,7 +96,25 @@ function merchantOf(text: string, kind: Receipt['kind']) {
   return null;
 }
 
-export function parseReceipt(message: string, received: number): Receipt | Ignored {
+const BANKS: [string, RegExp][] = [['HDFC', /\bhdfc/i], ['ICICI', /\bicici/i], ['SBI', /\b(?:sbi|state bank of india)/i], ['Axis', /\baxis\b/i], ['Kotak', /\bkotak/i], ['PNB', /\b(?:pnb|punjab national)/i],
+  ['Bank of Baroda', /\b(?:bob|bank of baroda)/i], ['Canara', /\bcanara/i], ['Union Bank', /\bunion bank/i], ['IDFC First', /\bidfc/i], ['IndusInd', /\bindusind/i], ['Yes Bank', /\byes ?bank/i], ['Federal', /\bfederal bank/i],
+  ['RBL', /\brbl/i], ['AU', /\bau (?:small|bank)/i], ['HSBC', /\bhsbc/i], ['Standard Chartered', /\b(?:standard chartered|scb)\b/i], ['American Express', /\b(?:amex|american express)/i], ['OneCard', /\bonecard/i]];
+// The first bank named is the owner's. A UPI address such as shop@okhdfcbank names the other side's bank, so it is skipped.
+const bankOf = (text: string) => BANKS.map(([name, words]) => ({ name, at: text.search(words) })).filter(b => b.at >= 0).sort((a, b) => a.at - b.at)[0]?.name ?? null;
+function methodOf(text: string, kind: Receipt['kind']): Method {
+  if (kind === 'transfer') return 'bank account';
+  if (/\b(?:withdrawn|wdl|withdrawal|ATM)\b/i.test(text)) return 'cash machine';
+  if (/\bcredit card\b/i.test(text)) return 'credit card';
+  if (/\bdebit card\b/i.test(text)) return 'debit card';
+  if (/\bcard\b/i.test(text)) return 'card';
+  if (/\bwallet\b/i.test(text)) return 'wallet';
+  if (/\b(?:upi|vpa)\b|@[a-z]/i.test(text)) return 'UPI';
+  if (/\b(?:neft|imps|rtgs)\b/i.test(text)) return 'bank transfer';
+  if (/\b(?:autopay|auto[- ]?debit(?:ed)?|ach|nach|mandate|standing instruction)\b/i.test(text)) return 'autopay';
+  return 'bank account';
+}
+
+export function parseReceipt(message: string, received: number, sender = ''): Receipt | Ignored {
   const text = withoutUrls(message.normalize('NFKC')).replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').trim();
   const body = text.replace(CODE_ADVICE, ' ');
   // Checked first: a message that delivers a code belongs to the ten-minute inbox and must never be stored as a receipt.
@@ -114,5 +134,5 @@ export function parseReceipt(message: string, received: number): Receipt | Ignor
   if (!merchant && kind !== 'transfer') needs.push('merchant');
   if (!when.date) needs.push('date');
   if (!category && kind !== 'received' && kind !== 'transfer') needs.push('category');
-  return { status: needs.length ? 'unsure' : 'read', kind, amount: money?.amount ?? null, currency: money?.currency ?? null, merchant, ...when, last4, category, needs };
+  return { status: needs.length ? 'unsure' : 'read', kind, amount: money?.amount ?? null, currency: money?.currency ?? null, merchant, ...when, last4, bank: bankOf(body.replace(/\S+@\S+/g, ' ')) ?? bankOf(sender), method: methodOf(body, kind), category, needs };
 }

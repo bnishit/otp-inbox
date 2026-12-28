@@ -1,14 +1,16 @@
 import {SQL} from 'bun';
-import type {Need, Receipt} from './receipts';
+import type {Method, Need, Receipt} from './receipts';
 
 export type Source = 'sms' | 'email';
 export type Row = { id: string; received_at: string; kind: Receipt['kind']; amount_minor: number | null; currency: string | null;
-  merchant: string | null; label: string | null; date: string | null; last4: string | null; category: string | null; sources: string };
+  merchant: string | null; label: string | null; date: string | null; last4: string | null; category: string | null; bank: string | null; method: Method; sources: string };
 export type Question = Row & { question_id: string; needs: Need[]; asked_at: string };
 export type Changes = Partial<Pick<Row, 'amount_minor' | 'currency' | 'label' | 'date' | 'category' | 'kind'>>;
 
 const row = (r: any): Row => ({ id: r.id, received_at: r.received_at, kind: r.kind, amount_minor: r.amount_minor === null ? null : Number(r.amount_minor), currency: r.currency,
-  merchant: r.merchant, label: r.label, date: r.date, last4: r.last4, category: r.category, sources: r.sources });
+  merchant: r.merchant, label: r.label, date: r.date, last4: r.last4, category: r.category, bank: r.bank, method: r.method, sources: r.sources });
+// "SWIGGY*8842" and "Swiggy" are the same shop.
+export const shop = (name: string) => name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}@]+/gu, ' ').replace(/(?: \d+)+$/, '').trim();
 const question = (r: any): Question => ({ ...row(r), question_id: r.question_id, needs: r.needs.split(','), asked_at: r.asked_at });
 // A phone retries a text within minutes; a mailbox check can return the same email days later.
 const REPEAT = { sms: 10 * 60_000, email: 7 * 24 * 3_600_000 }, OTHER_CHANNEL = 24 * 3_600_000;
@@ -21,7 +23,9 @@ export async function createSpendingStore(url: string) {
   if (sqlite) await sql`PRAGMA foreign_keys = ON`;
   await sql`CREATE TABLE IF NOT EXISTS spending_receipts (
     id TEXT PRIMARY KEY, digest TEXT NOT NULL, other_digest TEXT, received_at TEXT NOT NULL, kind TEXT NOT NULL, amount_minor BIGINT, currency TEXT,
-    merchant TEXT, label TEXT, date TEXT, last4 TEXT, category TEXT, sources TEXT NOT NULL)`;
+    merchant TEXT, label TEXT, date TEXT, last4 TEXT, category TEXT, bank TEXT, method TEXT NOT NULL, sources TEXT NOT NULL)`;
+  // What the owner has taught it. This outlives the payments, which are deleted on a schedule.
+  await sql`CREATE TABLE IF NOT EXISTS spending_shops (shop TEXT PRIMARY KEY, category TEXT NOT NULL, updated_at TEXT NOT NULL)`;
   await sql`CREATE INDEX IF NOT EXISTS spending_receipts_time ON spending_receipts (received_at)`;
   await sql`CREATE TABLE IF NOT EXISTS spending_questions (
     id TEXT PRIMARY KEY, receipt_id TEXT NOT NULL UNIQUE REFERENCES spending_receipts(id) ON DELETE CASCADE,
@@ -46,14 +50,14 @@ export async function createSpendingStore(url: string) {
       }
       let { category } = receipt, needs = receipt.needs;
       if (receipt.merchant && receipt.kind === 'spent') {
-        // Reuse the latest choice for this merchant, so one answer is enough for a shop.
-        const [known] = await sql`SELECT category FROM spending_receipts WHERE lower(merchant) = ${receipt.merchant.toLowerCase()} AND kind = 'spent' AND category IS NOT NULL ORDER BY received_at DESC LIMIT 1`;
+        // The owner's own choice wins over the built-in suggestion.
+        const [known] = await sql`SELECT category FROM spending_shops WHERE shop = ${shop(receipt.merchant)}`;
         if (known) { category = known.category; needs = needs.filter(need => need !== 'category'); }
       }
       const id = crypto.randomUUID();
       await sql.begin(async tx => {
-        await tx`INSERT INTO spending_receipts (id, digest, received_at, kind, amount_minor, currency, merchant, label, date, last4, category, sources)
-          VALUES (${id}, ${digest}, ${iso(received)}, ${receipt.kind}, ${amount_minor}, ${receipt.currency}, ${receipt.merchant}, ${null}, ${receipt.date}, ${receipt.last4}, ${category}, ${source})`;
+        await tx`INSERT INTO spending_receipts (id, digest, received_at, kind, amount_minor, currency, merchant, label, date, last4, category, bank, method, sources)
+          VALUES (${id}, ${digest}, ${iso(received)}, ${receipt.kind}, ${amount_minor}, ${receipt.currency}, ${receipt.merchant}, ${null}, ${receipt.date}, ${receipt.last4}, ${category}, ${receipt.bank}, ${receipt.method}, ${source})`;
         if (needs.length) await tx`INSERT INTO spending_questions (id, receipt_id, needs, status, asked_at) VALUES (${crypto.randomUUID()}, ${id}, ${needs.join(',')}, 'open', ${iso(now)})`;
       });
       return { id, duplicate: false, asked: needs.length > 0 };
@@ -81,10 +85,14 @@ export async function createSpendingStore(url: string) {
         if (asked?.status === 'open') await (left.length ? tx`UPDATE spending_questions SET needs = ${left.join(',')} WHERE id = ${asked.id}`
           : tx`UPDATE spending_questions SET status = 'answered', answered_at = ${iso(now)}, answered_by = ${by} WHERE id = ${asked.id}`);
         if (!changes.category || next.kind !== 'spent' || !next.merchant) return;
+        const name = shop(next.merchant);
+        await tx`INSERT INTO spending_shops (shop, category, updated_at) VALUES (${name}, ${changes.category}, ${iso(now)})
+          ON CONFLICT (shop) DO UPDATE SET category = excluded.category, updated_at = excluded.updated_at`;
         // The same shop may be waiting more than once. One answer settles its category for all of them.
-        const waiting = await tx`SELECT q.id, q.needs, q.receipt_id FROM spending_questions q JOIN spending_receipts r ON r.id = q.receipt_id
-          WHERE q.status = 'open' AND r.id <> ${id} AND r.kind = 'spent' AND r.category IS NULL AND lower(r.merchant) = ${next.merchant.toLowerCase()}`;
+        const waiting = await tx`SELECT q.id, q.needs, q.receipt_id, r.merchant FROM spending_questions q JOIN spending_receipts r ON r.id = q.receipt_id
+          WHERE q.status = 'open' AND r.id <> ${id} AND r.kind = 'spent' AND r.category IS NULL AND r.merchant IS NOT NULL`;
         for (const other of waiting) {
+          if (shop(other.merchant) !== name) continue;
           const rest = other.needs.split(',').filter((need: string) => need !== 'category');
           await tx`UPDATE spending_receipts SET category = ${next.category} WHERE id = ${other.receipt_id}`;
           await (rest.length ? tx`UPDATE spending_questions SET needs = ${rest.join(',')} WHERE id = ${other.id}`
@@ -94,7 +102,8 @@ export async function createSpendingStore(url: string) {
       return { receipt: next, still_needed: left };
     }),
     remove: (id: string) => inTurn(async () => (await sql`DELETE FROM spending_receipts WHERE id = ${id} RETURNING id`).length > 0),
-    removeAll: () => inTurn(async () => (await sql`DELETE FROM spending_receipts RETURNING id`).length),
+    shops: async () => (await sql`SELECT shop, category FROM spending_shops ORDER BY shop`).map((r: any) => ({ shop: r.shop as string, category: r.category as string })),
+    removeAll: () => inTurn(async () => { await sql`DELETE FROM spending_shops`; return (await sql`DELETE FROM spending_receipts RETURNING id`).length; }),
     prune: (before: number) => inTurn(async () => { await sql`DELETE FROM spending_receipts WHERE received_at < ${iso(before)}`; }),
     close: () => sql.close(),
   };

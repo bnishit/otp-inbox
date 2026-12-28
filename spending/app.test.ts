@@ -10,7 +10,7 @@ const postgres = Bun.env.OTP_TEST_DATABASE_URL;
 // The same tests run on Postgres in CI, because that is what a hosted copy uses.
 for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['postgres', postgres]] : [])]) {
   const fixture = async (retention = 90) => {
-    if (url === postgres) { const sql = new SQL(url); await sql`DROP TABLE IF EXISTS spending_questions, spending_receipts`; await sql.close(); }
+    if (url === postgres) { const sql = new SQL(url); await sql`DROP TABLE IF EXISTS spending_questions, spending_receipts, spending_shops`; await sql.close(); }
     const store = await createSpendingStore(url); let clock = NOON;
     const app = createSpending(store, { ingest, owner, agents: { chatgpt, claude } }, PAGE, retention, () => clock);
     const post = async (path: string, data: unknown, token = owner, headers = {}) => { const r = await app(new Request('https://spend.test' + path, { method: 'POST', headers: { authorization: 'Bearer ' + token, ...headers }, body: JSON.stringify(data) })); return { status: r.status, body: await r.json() }; };
@@ -84,6 +84,47 @@ for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['po
     expect((await f.tool('spending_answer', { question_id, amount: '17e2' })).error).toBe('invalid_amount');
     expect((await f.tool('spending_answer', { question_id, amount: '1700' })).still_needed).toEqual([]);
     expect(await f.tool('spending_summary')).toMatchObject({ not_counted: 0, currencies: [{ currency: 'INR', spent: '1700.00', categories: [{ category: 'Shopping' }] }] });
+    await f.store.close();
+  });
+  check('a taught category outlives the payments and beats the built-in suggestion', async () => {
+    const f = await fixture(30); await f.send('Rs.10 spent on Card XX1111 at SWIGGY.');
+    await f.post('/v1/correct', { id: (await f.tool('spending_list')).payments[0].id, category: 'Office lunch' });
+    f.at(NOON + 40 * DAY); expect((await f.tool('spending_list')).total).toBe(0);
+    await f.send('Rs.20 spent on Card XX1111 at SWIGGY*8842.');
+    expect((await f.tool('spending_list')).payments[0].category).toBe('Office lunch');
+    expect((await f.post('/v1/export', {})).body.categories_learned).toEqual([{ shop: 'swiggy', category: 'Office lunch' }]);
+    await f.store.close();
+  });
+  check('groups by account, method and merchant, and lists only what is new', async () => {
+    const f = await fixture();
+    await f.send('Rs.300 spent on HDFC Bank Credit Card XX1111 at SWIGGY.');
+    await f.send('Sent Rs.200 from Kotak Bank AC X5555 to shop@okhdfcbank. UPI Ref 1.');
+    await f.send('Rs.5000 withdrawn from SBI A/c XX1234 at ATM.');
+    const s = await f.tool('spending_summary');
+    expect(s.accounts.map((a: any) => [a.name, a.total])).toEqual([['SBI account ••1234', '5000.00'], ['HDFC credit card ••1111', '300.00'], ['Kotak account ••5555', '200.00']]);
+    expect(s.methods.map((m: any) => m.name)).toEqual(['cash machine', 'credit card', 'UPI']);
+    expect((await f.tool('spending_list', { account: 'hdfc credit' })).total).toBe(1);
+    expect((await f.tool('spending_list', { method: 'upi' })).total).toBe(1);
+    const last = (await f.tool('spending_list')).payments[0].seen_at;
+    f.at(NOON + 60_000); await f.send('Rs.99 spent on Card XX1111 at NETFLIX.');
+    expect((await f.tool('spending_list', { seen_after: last })).payments.map((p: any) => p.merchant)).toEqual(['NETFLIX']);
+    await f.store.close();
+  });
+  check('tips state only what the payments show', async () => {
+    const f = await fixture();
+    f.at(NOON - 30 * DAY); await f.send('Rs.649 spent on Card XX1111 at NETFLIX.'); await f.send('Rs.1000 spent on Card XX1111 at SWIGGY.');
+    f.at(NOON); expect((await f.tool('spending_summary')).tips).toEqual([]);
+    await f.send('Rs.649 spent on Card XX1111 at NETFLIX.');
+    for (let i = 0; i < 5; i++) await f.send(`Rs.${400 + i} spent on Card XX1111 at SWIGGY.`);
+    expect((await f.tool('spending_summary')).tips).toEqual(['Food is ₹1,010 higher than at this point last month.', 'You paid SWIGGY 5 times, ₹2,010 in all.', 'Same amount two months running: NETFLIX ₹649. Check you still want any subscriptions.']);
+    await f.store.close();
+  });
+  check('older messages can be imported only with the dashboard key, keeping their dates', async () => {
+    const f = await fixture(), old = { message: 'Rs.10 spent on Card XX1111 at SWIGGY.', received_at: new Date(NOON - 60 * DAY).toISOString() };
+    expect((await f.post('/v1/message', old, ingest)).body.reason).toBe('stale_or_missing_timestamp');
+    expect((await f.post('/v1/import', old, chatgpt)).status).toBe(401);
+    expect((await f.post('/v1/import', old)).body.accepted).toBe(true);
+    expect((await f.tool('spending_list')).payments[0].date).toBe('2026-10-23');
     await f.store.close();
   });
   check('each key opens only its own door, and none opens the login-code inbox', async () => {

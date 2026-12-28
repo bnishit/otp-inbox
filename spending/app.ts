@@ -1,6 +1,7 @@
 // The spending inbox. It runs as its own service with its own keys, so nothing here can reach a login code.
 import {equal, reply} from '../bridge';
 import {parseReceipt, india} from './receipts';
+import {shop} from './store';
 import type {Changes, Question, Row, SpendingStore} from './store';
 import tools from './tools.json';
 
@@ -15,6 +16,9 @@ class Invalid extends Error {}
 const digest = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(byte => byte.toString(16).padStart(2, '0')).join('');
 const minor = (amount: string) => { const [whole, part = ''] = amount.split('.'); return Number(whole) * 100 + Number(part.padEnd(2, '0')); };
 const major = (value: number) => `${value < 0 ? '-' : ''}${Math.floor(Math.abs(value) / 100)}.${String(Math.abs(value) % 100).padStart(2, '0')}`;
+// Such as "HDFC credit card ••1111".
+const accountOf = (r: Row) => [r.bank, /card/.test(r.method) ? r.method : r.method === 'wallet' ? 'wallet' : 'account', r.last4 && `••${r.last4}`].filter(Boolean).join(' ');
+const rupees = (value: number, currency: string) => new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value / 100);
 const dayOf = (r: Row) => r.date ?? india(Date.parse(r.received_at));
 const isDay = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
 const words = (value: unknown, max: number, name: string) => {
@@ -30,7 +34,7 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
   if (!Number.isInteger(retentionDays) || retentionDays < 1) throw Error('Retention must be a whole number of days');
 
   const shown = (r: Row) => ({ id: r.id, date: dayOf(r), date_known: r.date !== null, kind: r.kind, amount: r.amount_minor === null ? null : major(r.amount_minor), currency: r.currency,
-    merchant: r.merchant, label: r.label, category: r.category });
+    merchant: r.merchant, label: r.label, category: r.category, account: accountOf(r), method: r.method, seen_at: r.received_at });
   const categories = (rows: Row[]) => {
     const counts = new Map<string, number>();
     for (const r of rows) if (r.category) counts.set(r.category, (counts.get(r.category) || 0) + 1);
@@ -54,6 +58,34 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
     return { not_counted, currencies: Object.entries(result).sort(([a], [b]) => a === 'INR' ? -1 : b === 'INR' ? 1 : a.localeCompare(b)).map(([currency, t]) => ({ currency, spent: major(t.spent), refunds: major(t.refunds), net: major(t.spent - t.refunds), received: major(t.received),
       categories: [...t.categories].sort((a, b) => b[1].total - a[1].total).map(([category, c]) => ({ category, total: major(c.total), payments: c.payments })) })) };
   }
+  function breakdown(rows: Row[], name: (r: Row) => string) {
+    const groups = new Map<string, { name: string; currency: string; total: number; payments: number }>();
+    for (const r of rows) {
+      if (r.kind !== 'spent' || r.amount_minor === null || !r.currency) continue;
+      const id = r.currency + '\n' + name(r), g = groups.get(id) || { name: name(r), currency: r.currency, total: 0, payments: 0 };
+      g.total += r.amount_minor; g.payments++; groups.set(id, g);
+    }
+    return [...groups.values()].sort((a, b) => b.total - a.total).map(g => ({ ...g, total: major(g.total) }));
+  }
+  const paidTo = (r: Row) => r.label || r.merchant || 'Not known';
+  // Plain facts from the owner's own payments. No outside advice and no guesses about why.
+  function tipsFor(rows: Row[], before: Row[], comparable: boolean) {
+    const tips: string[] = [], counted = (list: Row[]) => list.filter(r => r.kind === 'spent' && r.amount_minor !== null && r.currency === 'INR');
+    const add = (list: Row[], key: (r: Row) => string) => { const m = new Map<string, number>(); for (const r of list) m.set(key(r), (m.get(key(r)) || 0) + r.amount_minor!); return m; };
+    const mine = counted(rows), then = counted(before);
+    if (comparable) {
+      const old = add(then, r => r.category || '');
+      const up = [...add(mine, r => r.category || '')].map(([name, total]) => ({ name, more: total - (old.get(name) || 0), was: old.get(name) || 0 })).filter(c => c.name && c.was && c.more >= 50_000 && c.more >= c.was * 0.2).sort((a, b) => b.more - a.more);
+      for (const c of up.slice(0, 2)) tips.push(`${c.name} is ${rupees(c.more, 'INR')} higher than at this point last month.`);
+    }
+    const shops = new Map<string, Row[]>();
+    for (const r of mine) if (r.merchant && r.method !== 'cash machine') shops.set(shop(r.merchant), [...(shops.get(shop(r.merchant)) || []), r]);
+    const often = [...shops.values()].filter(list => list.length >= 5).sort((a, b) => b.length - a.length)[0];
+    if (often) tips.push(`You paid ${paidTo(often[0])} ${often.length} times, ${rupees(often.reduce((sum, r) => sum + r.amount_minor!, 0), 'INR')} in all.`);
+    const repeats = [...shops].filter(([name, list]) => list.length === 1 && then.filter(r => r.merchant && shop(r.merchant) === name && r.amount_minor === list[0].amount_minor).length === 1).map(([, list]) => list[0]).sort((a, b) => b.amount_minor! - a.amount_minor!);
+    if (repeats.length) tips.push(`Same amount two months running: ${repeats.slice(0, 4).map(r => `${paidTo(r)} ${rupees(r.amount_minor!, 'INR')}`).join(', ')}. Check you still want any subscriptions.`);
+    return tips;
+  }
   function summary(rows: Row[], waiting: number, input: unknown) {
     const today = india(now()), month = input === undefined ? today.slice(0, 7) : String(input);
     if (!/^20\d{2}-(?:0[1-9]|1[0-2])$/.test(month)) throw new Invalid('invalid_month');
@@ -61,14 +93,20 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
     const current = month === today.slice(0, 7), until = current ? today.slice(8) : '31';
     const kept = india(now() - retentionDays * DAY);
     const from = (m: string, last: string) => rows.filter(r => dayOf(r).startsWith(m) && dayOf(r).slice(8) <= last);
-    return { month, ...totals(from(month, '31')), previous: { month: previous, through_day: Number(until), complete: `${previous}-01` >= kept, ...totals(from(previous, until)) }, open_questions: waiting };
+    const mine = from(month, '31'), complete = `${previous}-01` >= kept;
+    return { month, ...totals(mine), accounts: breakdown(mine, accountOf), methods: breakdown(mine, r => r.method), merchants: breakdown(mine, paidTo).slice(0, 10),
+      tips: tipsFor(mine, current ? from(previous, until) : from(previous, '31'), complete), previous: { month: previous, through_day: Number(until), complete, ...totals(from(previous, until)) }, open_questions: waiting };
   }
   function list(rows: Row[], a: Record<string, unknown>) {
     for (const name of ['since', 'until']) if (a[name] !== undefined && !isDay(a[name])) throw new Invalid(`invalid_${name}`);
     const category = words(a.category, 40, 'category')?.toLowerCase(), merchant = words(a.merchant, 80, 'merchant')?.toLowerCase();
+    const account = words(a.account, 60, 'account')?.toLowerCase(), method = words(a.method, 20, 'method')?.toLowerCase();
+    const seen = a.seen_after === undefined ? 0 : Date.parse(String(a.seen_after));
+    if (!Number.isFinite(seen)) throw new Invalid('invalid_seen_after');
     const limit = a.limit ?? 50, offset = a.offset ?? 0;
     if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 100 || !Number.isInteger(offset) || (offset as number) < 0) throw new Invalid('invalid_page');
     const found = rows.filter(r => (!a.since || dayOf(r) >= (a.since as string)) && (!a.until || dayOf(r) <= (a.until as string)) && (!category || r.category?.toLowerCase() === category)
+      && (!account || accountOf(r).toLowerCase().includes(account)) && (!method || r.method.toLowerCase() === method) && Date.parse(r.received_at) > seen
       && (!merchant || `${r.merchant || ''}\n${r.label || ''}`.toLowerCase().includes(merchant)));
     const end = (offset as number) + (limit as number);
     return { payments: found.slice(offset as number, end).map(shown), total: found.length, next_offset: end < found.length ? end : null };
@@ -100,12 +138,12 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
     if (saved === 'conflict' || !saved) return { saved: false, reason: 'already_answered' };
     return { saved: true, still_needed: saved.still_needed, payment: shown(saved.receipt) };
   }
-  async function ingest(a: Record<string, unknown>) {
+  async function ingest(a: Record<string, unknown>, late = LATE) {
     const received = typeof a.received_at === 'string' ? Date.parse(a.received_at) : NaN, source = a.source ?? 'sms';
     if (typeof a.message !== 'string' || !a.message.trim()) throw new Invalid('message_required');
     if (source !== 'sms' && source !== 'email') throw new Invalid('invalid_source');
-    if (!Number.isFinite(received) || received > now() + 60_000 || received < now() - LATE) return { accepted: false, reason: 'stale_or_missing_timestamp' };
-    const receipt = parseReceipt(a.message, received);
+    if (!Number.isFinite(received) || received > now() + 60_000 || received < now() - late) return { accepted: false, reason: 'stale_or_missing_timestamp' };
+    const receipt = parseReceipt(a.message, received, typeof a.sender === 'string' ? a.sender.slice(0, 160) : '');
     if (receipt.status === 'ignored') return { accepted: false, reason: receipt.reason };
     const saved = await store.add(receipt, receipt.amount === null ? null : minor(receipt.amount), await digest(a.message.trim()), source, received, now());
     return saved.duplicate ? { accepted: false, reason: 'duplicate' } : { accepted: true, id: saved.id, question: saved.asked };
@@ -119,8 +157,8 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
   const OWNER: Record<string, (a: Record<string, unknown>) => Promise<unknown>> = {
     '/v1/dashboard': async a => {
       const rows = await store.all(), waiting = await store.questions(), result = summary(rows, waiting.length, a.month), names = categories(rows);
-      return { summary: result, payments: rows.filter(r => dayOf(r).startsWith(result.month)).map(r => ({ ...shown(r), last4: r.last4, sources: r.sources })),
-        questions: waiting.map(q => ({ ...asked(q, names), last4: q.last4 })), categories: names, retention_days: retentionDays };
+      return { summary: result, payments: rows.filter(r => dayOf(r).startsWith(result.month)).map(r => ({ ...shown(r), sources: r.sources })),
+        questions: waiting.map(q => asked(q, names)), categories: names, retention_days: retentionDays };
     },
     '/v1/answer': a => answer(a, 'dashboard'),
     '/v1/correct': async a => {
@@ -131,9 +169,11 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
       if (!saved || saved === 'conflict') throw new Invalid('payment_not_found');
       return { saved: true, payment: shown(saved.receipt) };
     },
+    // Bring in older messages, as far back as payments are kept.
+    '/v1/import': a => ingest(a, retentionDays * DAY),
     '/v1/delete': async a => ({ deleted: await store.remove(String(a.id)) ? 1 : 0 }),
     '/v1/delete-all': async a => { if (a.confirm !== 'delete everything') throw new Invalid('confirmation_required'); return { deleted: await store.removeAll() }; },
-    '/v1/export': async () => ({ exported_at: new Date(now()).toISOString(), payments: (await store.all()).map(r => ({ ...shown(r), last4: r.last4, sources: r.sources, received_at: r.received_at })) }),
+    '/v1/export': async () => ({ exported_at: new Date(now()).toISOString(), categories_learned: await store.shops(), payments: (await store.all()).map(r => ({ ...shown(r), sources: r.sources })) }),
   };
 
   async function mcp(rpc: any, by: string) {

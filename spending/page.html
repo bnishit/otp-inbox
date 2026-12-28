@@ -16,7 +16,9 @@ button{cursor:pointer}button:hover{border-color:var(--accent)}button.main{backgr
 .big{font-size:44px;line-height:1.1;letter-spacing:-1.5px;font-weight:650;margin:2px 0 8px}
 .muted{color:var(--muted)}.small{font-size:13px}p{margin:0 0 6px}
 .bars{display:grid;grid-template-columns:auto minmax(40px,1fr) auto;gap:10px 14px;align-items:center;margin:0}
-.bars dt{overflow-wrap:anywhere;max-width:150px}.bars .track{height:12px}.bars .bar{height:12px;min-width:2px;border-radius:0 4px 4px 0;background:var(--accent)}.bars .rest{background:var(--muted)}.bars dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.bars dt{overflow-wrap:anywhere;max-width:190px}.bars .track{height:12px}.bars .bar{height:12px;min-width:2px;border-radius:0 4px 4px 0;background:var(--accent)}.bars .rest{background:var(--muted)}.bars dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;margin:-6px 0 14px -6px}.tabs button{border-color:transparent;background:none;color:var(--muted);padding:6px 10px}.tabs button[aria-pressed=true]{background:var(--track);color:var(--ink);font-weight:600}
+ul{margin:0;padding-left:20px}li+li{margin-top:6px}
 .question{padding:16px 0;border-top:1px solid var(--line)}.question:first-of-type{border:0;padding-top:0}.question:last-child{padding-bottom:0}#more{margin-top:16px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.row input{flex:1;min-width:150px}.choice[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 table{width:100%;border-collapse:collapse}th{font-size:13px;font-weight:500;color:var(--muted);text-align:left}th,td{padding:9px 10px 9px 0;border-bottom:1px solid var(--line);vertical-align:middle}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.name{overflow-wrap:anywhere}tr:last-child td{border:0}td select{padding:4px 8px;min-height:34px;max-width:170px}td:last-child{padding-right:0;text-align:right}
@@ -26,7 +28,8 @@ table{width:100%;border-collapse:collapse}th{font-size:13px;font-weight:500;colo
 <form id="login" class="card"><h1>Spending</h1><p class="muted">Enter your dashboard key. It is kept only until you close this tab.</p><label class="small" for="key">Dashboard key</label><input id="key" type="password" autocomplete="off" required><button class="main">Open</button></form>
 <div id="app" hidden>
 <header><h1>Spending</h1><button id="back" aria-label="Previous month">‹</button><strong id="month" aria-live="polite"></strong><button id="next" aria-label="Next month">›</button><button id="export">Export</button><button id="lock" class="quiet">Lock</button></header>
-<div class="top"><section class="card" id="totals"></section><section class="card"><h2>By category</h2><div id="categories"></div></section></div>
+<div class="top"><section class="card" id="totals"></section><section class="card"><div class="tabs" role="group" aria-label="Group spending by"><button data-by="categories">Category</button><button data-by="accounts">Account</button><button data-by="methods">Method</button><button data-by="merchants">Merchant</button></div><div id="categories"></div></section></div>
+<section id="tipBox" class="card" hidden><h2>Tips</h2><ul id="tips"></ul></section>
 <section id="ask" class="card" hidden><h2 id="askTitle"></h2><div id="questions"></div><button id="more" hidden></button></section>
 <section class="card"><h2>Payments</h2><div id="payments"></div></section>
 <p class="muted small" id="keep"></p><button id="wipe" class="quiet danger small">Delete everything</button>
@@ -34,7 +37,7 @@ table{width:100%;border-collapse:collapse}th{font-size:13px;font-weight:500;colo
 </main><script>
 const $=id=>document.getElementById(id);
 const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n;};
-let key=sessionStorage.getItem('spending-key')||'',month,view,showAll=false;
+let key=sessionStorage.getItem('spending-key')||'',month,view,showAll=false,by='categories';
 const say=(text,bad)=>{$('say').textContent=text;$('say').className=bad?'bad':'';};
 const money=(value,currency)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:currency||'INR',maximumFractionDigits:Number(value)%1?2:0}).format(Number(value));
 const day=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-IN',{day:'numeric',month:'short',timeZone:'UTC'});
@@ -49,7 +52,7 @@ async function call(path,data={}){
   if(!r.ok)throw Error(errors[body.error]||'That did not work. Try again.');
   return body;
 }
-function lock(){key='';sessionStorage.removeItem('spending-key');$('app').hidden=true;$('login').hidden=false;$('key').value='';for(const id of ['questions','totals','categories','payments'])$(id).replaceChildren();}
+function lock(){key='';sessionStorage.removeItem('spending-key');$('app').hidden=true;$('login').hidden=false;$('key').value='';for(const id of ['questions','totals','categories','payments','tips'])$(id).replaceChildren();}
 const run=work=>async event=>{event?.preventDefault();const b=event?.submitter||event?.currentTarget;if(b?.tagName==='BUTTON')b.disabled=true;try{await work(event);}catch(e){say(e.message,true);}finally{if(b?.tagName==='BUTTON')b.disabled=false;if(view)$('next').disabled=view.summary.month>=thisMonth();}};
 async function load(message=''){
   view=await call('/v1/dashboard',month?{month}:{});month=view.summary.month;
@@ -67,7 +70,7 @@ function questions(){
     const field=(name,label,type='text')=>{const i=el('input',{type,placeholder:label});i.setAttribute('aria-label',label);i.dataset.name=name;if(type==='date')i.max=new Date().toISOString().slice(0,10);if(name==='amount')i.inputMode='decimal';return i;};
     const choices=q.suggested_categories.map(name=>{const b=el('button',{type:'button',className:'choice',textContent:name});b.setAttribute('aria-pressed','false');b.onclick=()=>{picked=picked===name?'':name;for(const c of choices)c.setAttribute('aria-pressed',String(c.textContent===picked));};return b;});
     const fields=[needs('amount')&&field('amount',`Amount in ${p.currency||'INR'}`),needs('date')&&field('date','Date paid','date'),needs('category')&&field('category','Another category'),field('label',needs('merchant')?'Who was it?':'What was it for? (optional)')].filter(Boolean);
-    const form=el('form',{className:'question'},title,el('span',{className:'muted small',textContent:`  ${p.date_known?day(p.date):'date unclear'}${q.last4?` · account ending ${q.last4}`:''}`}));
+    const form=el('form',{className:'question'},title,el('span',{className:'muted small',textContent:`  ${p.date_known?day(p.date):'date unclear'}${p.account?` · ${p.account}`:''}`}));
     if(choices.length)form.append(el('div',{className:'row'},...choices));
     form.append(el('div',{className:'row'},...fields,el('button',{className:'main',textContent:'Save'})));
     form.onsubmit=run(async()=>{
@@ -91,7 +94,9 @@ function totals(){
   if(s.not_counted)box.append(el('p',{className:'muted',textContent:`${s.not_counted} ${s.not_counted===1?'payment is':'payments are'} left out until the amount is known`}));
 }
 function categories(){
-  const box=$('categories'),blocks=view.summary.currencies.filter(c=>c.categories.length);
+  for(const b of document.querySelectorAll('[data-by]'))b.setAttribute('aria-pressed',String(b.dataset.by===by));
+  $('tipBox').hidden=!view.summary.tips.length;$('tips').replaceChildren(...view.summary.tips.map(t=>el('li',{textContent:t})));
+  const box=$('categories'),blocks=view.summary.currencies.map(c=>({currency:c.currency,categories:by==='categories'?c.categories:view.summary[by].filter(g=>g.currency===c.currency).map(g=>({category:g.name[0].toUpperCase()+g.name.slice(1),total:g.total,payments:g.payments}))})).filter(c=>c.categories.length);
   if(!blocks.length)return box.replaceChildren(el('p',{className:'muted',textContent:'No spending this month.'}));
   box.replaceChildren(...blocks.flatMap(c=>{
     const max=Number(c.categories[0].total),bars=el('dl',{className:'bars'});
@@ -112,12 +117,13 @@ function payments(){
     const drop=el('button',{className:'quiet small',textContent:'Delete'});drop.setAttribute('aria-label',`Delete payment to ${who}`);let sure=false;
     drop.onclick=run(async()=>{if(!sure){sure=true;drop.textContent='Confirm';drop.classList.add('danger');setTimeout(()=>{sure=false;drop.textContent='Delete';drop.classList.remove('danger');},4000);return;}await call('/v1/delete',{id:p.id});await load('Deleted.');});
     const sign=p.kind==='refund'||p.kind==='received'?'+':'';
-    return el('tr',{},el('td',{className:'date',textContent:day(p.date)}),el('td',{className:'name',textContent:p.label&&p.merchant?`${p.label} (${p.merchant})`:who}),cell,el('td',{className:'hide muted',textContent:p.last4?'•• '+p.last4:''}),el('td',{className:'n',textContent:p.amount?sign+money(p.amount,p.currency):'Unclear'}),el('td',{},drop));
+    return el('tr',{},el('td',{className:'date',textContent:day(p.date)}),el('td',{className:'name',textContent:p.label&&p.merchant?`${p.label} (${p.merchant})`:who}),cell,el('td',{className:'hide muted',textContent:p.account}),el('td',{className:'n',textContent:p.amount?sign+money(p.amount,p.currency):'Unclear'}),el('td',{},drop));
   });
   box.replaceChildren(el('table',{},el('thead',{},head),el('tbody',{},...rows)));
 }
 $('login').onsubmit=run(async()=>{key=$('key').value.trim();await load();sessionStorage.setItem('spending-key',key);});
 $('back').onclick=run(()=>{month=step(month,-1);return load();});$('next').onclick=run(()=>{month=step(month,1);return load();});
+for(const b of document.querySelectorAll('[data-by]'))b.onclick=()=>{by=b.dataset.by;categories();};
 $('more').onclick=()=>{showAll=true;questions();};
 $('lock').onclick=()=>{lock();say('');};
 $('export').onclick=run(async()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(await call('/v1/export'),null,2)],{type:'application/json'}));el('a',{href:url,download:'spending.json'}).click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
