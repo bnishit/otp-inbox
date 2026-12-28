@@ -10,4 +10,5 @@ const chatgpt = address ? await connectChatGPT(url, address, owner, { hosts: hos
 if (chatgpt) setInterval(chatgpt.run, 5000);
 const app = createSpending(await createSpendingStore(url), { ingest: Bun.env.SPENDING_INGEST_TOKEN || '', owner,
   agents: JSON.parse(Bun.env.SPENDING_AGENT_TOKENS || '{}') }, page as unknown as string, Number(Bun.env.SPENDING_RETENTION_DAYS || 90), Date.now, chatgpt);
-Bun.serve({ port: Number(Bun.env.PORT || 8788), maxRequestBodySize: 16384, fetch: app, error: () => Response.json({ error: 'internal_error' }, { status: 500 }) });
+// Room for a whole bank email. The app sets the real limits, and small ones for everything but messages.
+Bun.serve({ port: Number(Bun.env.PORT || 8788), maxRequestBodySize: 131_072, fetch: app, error: () => Response.json({ error: 'internal_error' }, { status: 500 }) });
