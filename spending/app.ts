@@ -139,14 +139,14 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
     if (saved === 'conflict' || !saved) return { saved: false, reason: 'already_answered' };
     return { saved: true, still_needed: saved.still_needed, payment: shown(saved.receipt) };
   }
-  async function ingest(a: Record<string, unknown>, late = LATE) {
+  async function ingest(a: Record<string, unknown>, late = LATE, quiet = false) {
     const received = typeof a.received_at === 'string' ? Date.parse(a.received_at) : NaN, source = a.source ?? 'sms';
     if (typeof a.message !== 'string' || !a.message.trim()) throw new Invalid('message_required');
     if (source !== 'sms' && source !== 'email') throw new Invalid('invalid_source');
     if (!Number.isFinite(received) || received > now() + 60_000 || received < now() - late) return { accepted: false, reason: 'stale_or_missing_timestamp' };
     const receipt = (source === 'email' ? parseMail : parseReceipt)(a.message, received, typeof a.sender === 'string' ? a.sender.slice(0, 160) : '');
     if (receipt.status === 'ignored') return { accepted: false, reason: receipt.reason };
-    const saved = await store.add(receipt, receipt.amount === null ? null : minor(receipt.amount), await digest(a.message.trim()), source, received, now());
+    const saved = await store.add(receipt, receipt.amount === null ? null : minor(receipt.amount), await digest(a.message.trim()), source, received, now(), quiet);
     if (saved.duplicate) return { accepted: false, reason: 'duplicate' };
     await chatgpt?.added(saved.id, received);
     return { accepted: true, id: saved.id, question: saved.asked };
@@ -172,8 +172,8 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
       if (!saved || saved === 'conflict') throw new Invalid('payment_not_found');
       return { saved: true, payment: shown(saved.receipt) };
     },
-    // Bring in older messages, as far back as payments are kept.
-    '/v1/import': a => ingest(a, retentionDays * DAY),
+    // Bring in older messages, as far back as payments are kept. Old ones with no name are listed but not asked about.
+    '/v1/import': a => ingest(a, retentionDays * DAY, true),
     '/v1/delete': async a => ({ deleted: await store.remove(String(a.id)) ? 1 : 0 }),
     '/v1/delete-all': async a => { if (a.confirm !== 'delete everything') throw new Invalid('confirmation_required'); return { deleted: await store.removeAll() }; },
     '/v1/export': async () => ({ exported_at: new Date(now()).toISOString(), categories_learned: await store.shops(), payments: (await store.all()).map(r => ({ ...shown(r), sources: r.sources })) }),

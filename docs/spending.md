@@ -47,6 +47,7 @@ ChatGPT needs a sign-in instead of a key, and can be told when a payment arrives
 
 - Anything the message does not state clearly is asked about, never guessed. With no date in the message, the arrival day in India is used.
 - Failed, requested, upcoming and due payments are ignored. Paying your own card bill is a `transfer`, so purchases are not counted twice.
+- A bank debit with no name that matches a card bill payment by amount, within a day, is treated as paying that bill.
 - The same message sent twice counts once. So do a text and an email about one payment, matched by amount, day and account.
 - Totals leave out payments with an unclear amount and say how many. Currencies are never added together.
 
@@ -63,7 +64,7 @@ bun --env-file=.local/spending.env run spending/server.ts
 
 This keeps payments in `.local/spending.sqlite`. When hosted, set `SPENDING_DATABASE_URL` to a private Postgres database, use HTTPS and run one copy. Build it with `docker build -f spending/Dockerfile .`. On Railway, add a second service, set its variable `RAILWAY_DOCKERFILE_PATH` to `spending/Dockerfile`, and check that you are deploying to that service, not the login-code one. Give it its own database and database user, so it can't read the login-code history. It is a separate service because the login-code server is close to the size limit for a Railway Function, and so spending tools can never read a login code.
 
-`POST /v1/message` with the capture key takes `message`, `received_at` (ISO time) and `source` (`sms` or `email`). Messages more than seven days old are refused. To bring in history, send older messages the same way to `/v1/import` with the dashboard key, as far back as payments are kept. For an email, put the subject on the first line of `message` and the address in `sender`.
+`POST /v1/message` with the capture key takes `message`, `received_at` (ISO time) and `source` (`sms` or `email`). Messages more than seven days old are refused. To bring in history, send older messages the same way to `/v1/import` with the dashboard key, as far back as payments are kept. Imported payments that name nobody are listed but not asked about. For an email, put the subject on the first line of `message` and the address in `sender`.
 
 ## Send new bank texts from a phone
 

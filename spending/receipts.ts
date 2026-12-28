@@ -139,25 +139,25 @@ export function parseReceipt(message: string, received: number, sender = ''): Re
 
 // Bank emails carry footers full of other shops, cards and advice, so only the payment itself is read.
 // Each row is one bank wording: what kind it is, and where the amount, shop and account are. An unlisted wording falls back to its one sentence about money.
-const SUM = String.raw`(?<sum>(?:INR|Rs\.?|₹|USD|EUR|GBP|AED|SGD)\s*[\d,]+(?:\.\d+)?)`, ACCOUNT = String.raw`(?<account>[*xX\d]+)`, SHOP = '(?<shop>.{2,60}?)';
+const SUM = String.raw`(?<sum>(?:INR|Rs\.?|₹|USD|EUR|GBP|AED|SGD)\s*[\d,]+(?:\.\d+)?)`, ACCOUNT = String.raw`(?<account>[*xX\d]+(?: [*xX\d]{4})*)`, SHOP = '(?<shop>.{2,60}?)';
 const MAILS: [Receipt['kind'], Method, string][] = [
   // ICICI
   ['spent', 'credit card', String.raw`credit card ${ACCOUNT} has been used for a transaction of ${SUM} on (?<when>.{6,30}?)\. Info: ${SHOP}\.?(?= (?:The|Your|If|In case|Available)\b|$)`],
-  ['transfer', 'bank account', String.raw`received (?:a )?payment of ${SUM} (?:on|towards|for) your .{0,40}?credit card(?: account)?(?: ${ACCOUNT})?`],
-  ['spent', 'autopay', String.raw`successfully processed your payment of ${SUM} towards ${SHOP}(?=\.? (?:on|from|through|via|using|by|as per|The|Your|If|for)\b|\.(?: |$)|, )`],
+  ['transfer', 'bank account', String.raw`received (?:a |your )?payment of ${SUM} (?:on|towards|for) your .{0,40}?credit card(?: account)?(?: ${ACCOUNT})?`],
+  ['spent', 'autopay', String.raw`successfully processed your payment of ${SUM} towards ${SHOP}(?=\.? (?:on|from|through|via|using|by|as per|The|Your|If|for)\b|\.(?: |$)|,)(?:.{0,200}?credit card (?:ending (?:in |with )?)?${ACCOUNT})?`],
   // HDFC
   ['spent', 'credit card', String.raw`${SUM} (?:has been|is|was) debited from your .{0,30}?credit card \(?ending (?:in |with )?${ACCOUNT}\)?,? (?:towards|at|paid to|to)(?: VPA)? ${SHOP}(?=,? on \d| Date\b|\.(?: |$)|$)`],
   ['spent', 'UPI', String.raw`${SUM} (?:has been|is|was) debited from (?:your )?(?:account|a/c)(?: ending)? ${ACCOUNT} to (?:VPA )?${SHOP}(?= on \d|\.(?: |$)|$)`],
-  ['refund', 'card', String.raw`(?:transaction )?reversal of ${SUM} has been initiated.{0,300}?From Merchant ?: ?${SHOP}(?= Date\b)`],
+  ['refund', 'card', String.raw`(?:transaction )?reversal of ${SUM} has been initiated(?:.{0,80}?ending (?:in |with )?${ACCOUNT})?.{0,300}?From Merchant ?: ?${SHOP}(?= Date\b)`],
   // IDFC First: a debit email names no shop.
-  ['transfer', 'bank account', String.raw`Payment of ${SUM} (?:was|has been) received on your .{0,40}?credit card(?: (?:ending )?${ACCOUNT})?`],
+  ['transfer', 'bank account', String.raw`Payment of ${SUM} (?:was|has been) received on your .{0,40}?credit card(?: (?:ending (?:in |with )?)?${ACCOUNT})?`],
   ['spent', 'bank transfer', String.raw`Your beneficiary ${SHOP} has received ${SUM}`],
-  ['spent', 'bank account', String.raw`Your A/C ${ACCOUNT} has been debited (?:by|with|for) ${SUM} on (?<when>[^ ]+)`],
+  ['spent', 'bank account', String.raw`Your A/C ${ACCOUNT} has been debited (?:by|with|for) ${SUM} on (?<when>[^ ]+)(?:.{0,80}? paid to ${SHOP}(?=\.(?: |$)))?`],
   ['received', 'bank account', String.raw`Your A/C ${ACCOUNT} has been credited (?:by|with|for) ${SUM} on (?<when>[^ ]+)(?:.{0,80}?received from ${SHOP}(?=\.(?: |$)|,| on\b| via\b| New\b))?`],
   // Axis and Federal use labels.
-  ['spent', 'credit card', String.raw`Transaction Amount ?(?:\(INR\))? ?: ?${SUM} Merchant Name ?: ?${SHOP} (?:Axis Bank )?Credit Card(?: No\.?| number)? ?:? ?${ACCOUNT} Date`],
+  ['spent', 'credit card', String.raw`Transaction Amount ?(?:\(INR\))? ?: ?${SUM} Merchant Name ?: ?${SHOP}(?: AutoPay ID ?:? ?\S+)? (?:Axis Bank )?(?:Credit )?Card(?: No\.?| number)? ?:? ?${ACCOUNT} (?:Date|Available)`],
   ['spent', 'credit card', String.raw`Transaction Amount ?(?:\(INR\))? ?: ?${SUM} Merchant Name ?: ?${SHOP}(?= (?:Axis Bank|Card|Credit|Date|Transaction|Available|Total|If)\b|$)`],
-  ['spent', 'credit card', String.raw`for your payment on .{6,300}?Credit Card ending (?:in |with )?${ACCOUNT}.{0,60}?Amount ?:? ?${SUM} Merchant ?:? ?${SHOP}(?= (?:Date|Transaction|Card|If|For|Thank|Status|Reference|Category|Location|Type)\b|\.(?: |$)|$)`],
+  ['spent', 'credit card', String.raw`your (?:payment|transaction) on .{6,300}?Credit Card ending (?:in |with )?${ACCOUNT}.{0,60}?Amount ?:? ?${SUM} Merchant ?:? ?${SHOP}(?= (?:Date|Transaction|Card|If|For|Thank|Status|Reference|Category|Location|Type|You|Not you|This)\b|\.(?: |$)|$)`],
 ];
 const DELIVERS_CODE = new RegExp(`${CODE.source}[^.]{0,40}\\b\\d{4,8}\\b|\\b\\d{4,8}\\b[^.]{0,40}${CODE.source}`, 'i');
 
@@ -182,7 +182,7 @@ export function parseMail(message: string, received: number, sender = ''): Recei
     if (!money) needs.push('amount');
     if (!merchant && kind !== 'transfer') needs.push('merchant');
     if (!category && kind !== 'received' && kind !== 'transfer') needs.push('category');
-    return { status: needs.length ? 'unsure' : 'read', kind, amount: money?.amount ?? null, currency: money?.currency ?? null, merchant, ...date, last4: account.match(/(?<!\d)\d{4}$|\d{4}$/)?.[0] ?? null, bank, method, category, needs };
+    return { status: needs.length ? 'unsure' : 'read', kind, amount: money?.amount ?? null, currency: money?.currency ?? null, merchant, ...date, last4: account.replace(/ /g, '').match(/\d{4}$/)?.[0] ?? null, bank, method, category, needs };
   }
   const sentence = flat.split(/(?<=[\w)]{2}\.)(?<!\b(?:[Nn]o|[Rr]s|[Rr]ef)\.) (?=[A-Z])/).find(part => [...part.matchAll(MONEY)].some(m => !HOLDING.test(part.slice(0, m.index))));
   return sentence ? parseReceipt(sentence.slice(-600), received, sender) : { status: 'ignored', reason: 'not_a_receipt' };

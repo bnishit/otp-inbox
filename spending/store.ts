@@ -36,7 +36,7 @@ export async function createSpendingStore(url: string) {
   const iso = (time: number) => new Date(time).toISOString();
 
   return {
-    add: (receipt: Receipt, amount_minor: number | null, digest: string, source: Source, received: number, now: number) => inTurn(async () => {
+    add: (receipt: Receipt, amount_minor: number | null, digest: string, source: Source, received: number, now: number, quiet = false) => inTurn(async () => {
       const [repeat] = await sql`SELECT id FROM spending_receipts WHERE (digest = ${digest} OR other_digest = ${digest})
         AND received_at >= ${iso(received - REPEAT[source])} AND received_at <= ${iso(received + REPEAT[source])}`;
       if (repeat) return { id: repeat.id as string, duplicate: true, asked: false };
@@ -54,11 +54,23 @@ export async function createSpendingStore(url: string) {
         const [known] = await sql`SELECT category FROM spending_shops WHERE shop = ${shop(receipt.merchant)}`;
         if (known) { category = known.category; needs = needs.filter(need => need !== 'category'); }
       }
+      // Paying a card bill shows up twice: a debit with no name, and the card saying it was paid. Neither is new spending.
+      let { kind } = receipt, debit: string | null = null;
+      if (amount_minor !== null && receipt.date && (kind === 'transfer' || (kind === 'spent' && !receipt.merchant && receipt.method === 'bank account'))) {
+        const day = (days: number) => new Date(Date.parse(receipt.date!) + days * 86_400_000).toISOString().slice(0, 10);
+        const near = await sql`SELECT id, kind, merchant, label, method FROM spending_receipts WHERE amount_minor = ${amount_minor} AND currency = ${receipt.currency} AND date >= ${day(-1)} AND date <= ${day(1)} ORDER BY date`;
+        // An odd number of transfers means one is still without its other half.
+        const waiting = near.filter((r: any) => r.kind === 'transfer').length % 2 === 1;
+        if (kind === 'spent' && waiting) { kind = 'transfer'; needs = []; }
+        else if (kind === 'transfer' && !waiting) debit = near.find((r: any) => r.kind === 'spent' && !r.merchant && !r.label && r.method === 'bank account')?.id ?? null;
+      }
+      if (quiet && !receipt.merchant) needs = [];
       const id = crypto.randomUUID();
       await sql.begin(async tx => {
         await tx`INSERT INTO spending_receipts (id, digest, received_at, kind, amount_minor, currency, merchant, label, date, last4, category, bank, method, sources)
-          VALUES (${id}, ${digest}, ${iso(received)}, ${receipt.kind}, ${amount_minor}, ${receipt.currency}, ${receipt.merchant}, ${null}, ${receipt.date}, ${receipt.last4}, ${category}, ${receipt.bank}, ${receipt.method}, ${source})`;
+          VALUES (${id}, ${digest}, ${iso(received)}, ${kind}, ${amount_minor}, ${receipt.currency}, ${receipt.merchant}, ${null}, ${receipt.date}, ${receipt.last4}, ${category}, ${receipt.bank}, ${receipt.method}, ${source})`;
         if (needs.length) await tx`INSERT INTO spending_questions (id, receipt_id, needs, status, asked_at) VALUES (${crypto.randomUUID()}, ${id}, ${needs.join(',')}, 'open', ${iso(now)})`;
+        if (debit) { await tx`UPDATE spending_receipts SET kind = 'transfer' WHERE id = ${debit}`; await tx`DELETE FROM spending_questions WHERE receipt_id = ${debit}`; }
       });
       return { id, duplicate: false, asked: needs.length > 0 };
     }),
