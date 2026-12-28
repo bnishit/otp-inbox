@@ -8,3 +8,6 @@
 email/*
 !email/gmail-push.ts
 !email/mail.js
+!spending/
+spending/*.test.ts
+spending/receipt-examples.json

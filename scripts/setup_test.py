@@ -45,4 +45,18 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(c['storage_key'],storage)
             with self.assertRaises(ValueError):setup.move(c,'https://site.example.test','two words here!!')
 
+    def test_spending_shortcut_uses_only_the_spending_key_and_sends_every_example_payment(self):
+        import plistlib,re,subprocess,sys
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d)/'spending.env').write_text('SPENDING_INGEST_TOKEN=capture-key\nSPENDING_OWNER_TOKEN=owner-key\n')
+            subprocess.run([sys.executable,str(Path(__file__).with_name('make_shortcut.py')),'--settings',str(Path(d)/'settings.json'),'--spending','https://spend.example.test'],check=True,capture_output=True)
+            path=Path(d)/'Spending Inbox.unsigned.shortcut';raw=path.read_bytes();workflow=plistlib.loads(raw)
+            self.assertEqual(path.stat().st_mode&0o777,0o600);self.assertNotIn(b'owner-key',raw)
+            actions=[a['WFWorkflowActionParameters'] for a in workflow['WFWorkflowActions']]
+            self.assertEqual(actions[2]['WFURL'],'https://spend.example.test/v1/message')
+            pattern=re.compile(actions[1]['WFMatchTextPattern'])
+            for e in json.loads((Path(__file__).parents[1]/'spending/receipt-examples.json').read_text()):
+                if 'kind' in e:self.assertTrue(pattern.search(e['text']),e['text'])
+            self.assertFalse(pattern.search('See you at 8, bring the documents'))
+
 if __name__=='__main__':unittest.main()
