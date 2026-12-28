@@ -3,6 +3,7 @@ import {equal, reply} from '../bridge';
 import {parseReceipt, india} from './receipts';
 import {shop} from './store';
 import type {Changes, Question, Row, SpendingStore} from './store';
+import type {ChatGPT} from './chatgpt';
 import tools from './tools.json';
 
 export type Keys = { ingest: string; owner: string; agents: Record<string, string> };
@@ -28,7 +29,7 @@ const words = (value: unknown, max: number, name: string) => {
   return text;
 };
 
-export function createSpending(store: SpendingStore, keys: Keys, page: string, retentionDays = 90, now = Date.now) {
+export function createSpending(store: SpendingStore, keys: Keys, page: string, retentionDays = 90, now = Date.now, chatgpt?: ChatGPT) {
   const all = [keys.ingest, keys.owner, ...Object.values(keys.agents)];
   if (all.some(key => typeof key !== 'string' || key.length < 32) || new Set(all).size !== all.length) throw Error('Spending keys must be different and at least 32 characters');
   if (!Number.isInteger(retentionDays) || retentionDays < 1) throw Error('Retention must be a whole number of days');
@@ -146,7 +147,9 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
     const receipt = parseReceipt(a.message, received, typeof a.sender === 'string' ? a.sender.slice(0, 160) : '');
     if (receipt.status === 'ignored') return { accepted: false, reason: receipt.reason };
     const saved = await store.add(receipt, receipt.amount === null ? null : minor(receipt.amount), await digest(a.message.trim()), source, received, now());
-    return saved.duplicate ? { accepted: false, reason: 'duplicate' } : { accepted: true, id: saved.id, question: saved.asked };
+    if (saved.duplicate) return { accepted: false, reason: 'duplicate' };
+    await chatgpt?.added(saved.id, received);
+    return { accepted: true, id: saved.id, question: saved.asked };
   }
   const TOOLS: Record<string, (a: Record<string, unknown>, by: string) => Promise<unknown>> = {
     spending_summary: async a => summary(await store.all(), (await store.questions()).length, a.month),
@@ -176,15 +179,25 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
     '/v1/export': async () => ({ exported_at: new Date(now()).toISOString(), categories_learned: await store.shops(), payments: (await store.all()).map(r => ({ ...shown(r), sources: r.sources })) }),
   };
 
-  async function mcp(rpc: any, by: string) {
-    const send = (result: unknown) => reply({ jsonrpc: '2.0', id: rpc.id ?? null, result });
+  chatgpt?.describePayments(async id => {
+    const rows = await store.all(), found = rows.find(r => r.id === id), waiting = (await store.questions()).find(q => q.id === id);
+    if (!found) return null;
+    const { question_id, needs, suggested_categories } = waiting ? asked(waiting, categories(rows)) : {} as ReturnType<typeof asked>;
+    return { payment: shown(found), question: waiting ? { question_id, needs, suggested_categories } : null };
+  });
+
+  async function mcp(rpc: any, by: string, signals?: ChatGPT) {
+    // Clients on the 2026-07-28 version need resultType and the caching hints. Older ones ignore them.
+    const send = (result: object) => reply({ jsonrpc: '2.0', id: rpc.id ?? null, result: { resultType: 'complete', ...result } });
     if (rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return reply({ error: 'invalid_jsonrpc' }, 400);
     if (rpc.method.startsWith('notifications/')) return new Response(null, { status: 202 });
-    const about = { capabilities: { tools: {} }, serverInfo: { name: 'spending-inbox', version: '0.1.0' }, instructions };
+    const about = { capabilities: { tools: {}, ...(signals && { events: {} }) }, serverInfo: { name: 'spending-inbox', version: '0.1.0' }, instructions };
     if (rpc.method === 'server/discover') return send({ supportedVersions: ['2026-07-28'], ...about });
     if (rpc.method === 'initialize') return send({ protocolVersion: '2024-11-05', ...about });
     if (rpc.method === 'ping') return send({});
-    if (rpc.method === 'tools/list') return send({ tools });
+    if (rpc.method === 'tools/list') return send({ tools: signals ? tools.map(tool => ({ ...tool, securitySchemes: [{ type: 'oauth2', scopes: ['spending'] }] })) : tools, ttlMs: 0, cacheScope: 'private' });
+    const signal = await signals?.rpc(rpc.method, rpc.params);
+    if (signal) return 'error' in signal ? reply({ jsonrpc: '2.0', id: rpc.id ?? null, error: signal.error }) : send(signal.result);
     if (rpc.method !== 'tools/call') return reply({ jsonrpc: '2.0', id: rpc.id ?? null, error: { code: -32601, message: 'Method not found' } });
     const name = rpc.params?.name, args = rpc.params?.arguments ?? {};
     const result = (value: unknown, isError = false) => send({ content: [{ type: 'text', text: JSON.stringify(value) }], isError });
@@ -205,10 +218,17 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
       return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
         'content-security-policy': `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'` } });
     }
+    const handled = await chatgpt?.handle(req);
+    if (handled) return handled;
     const key = req.headers.get('authorization')?.replace(/^Bearer /, '') || '';
     const agent = Object.entries(keys.agents).find(([, value]) => equal(key, value))?.[0];
-    const known = path === '/v1/message' ? equal(key, keys.ingest) : path === '/mcp' ? !!agent : equal(key, keys.owner);
-    if (!known) return reply({ error: 'unauthorized' }, 401);
+    const signedIn = path === '/mcp' && !agent && !!await chatgpt?.signedIn(key);
+    const known = path === '/v1/message' ? equal(key, keys.ingest) : path === '/mcp' ? !!agent || signedIn : equal(key, keys.owner);
+    if (!known) {
+      const refused = reply({ error: 'unauthorized' }, 401);
+      if (path === '/mcp' && chatgpt) refused.headers.set('www-authenticate', chatgpt.challenge);
+      return refused;
+    }
     if (path === '/mcp' && req.headers.has('origin')) return reply({ error: 'origin_not_allowed' }, 403);
     if (req.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
     let data: any;
@@ -221,7 +241,7 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
     try {
       await store.prune(now() - retentionDays * DAY);
       if (path === '/v1/message') return reply(await ingest(data));
-      if (path === '/mcp') return await mcp(data, agent!);
+      if (path === '/mcp') return await mcp(data, agent || 'chatgpt', signedIn ? chatgpt : undefined);
       return Object.hasOwn(OWNER, path) ? reply(await OWNER[path](data)) : reply({ error: 'not_found' }, 404);
     } catch (error) { return error instanceof Invalid ? reply({ error: error.message }, 400) : reply({ error: 'storage_unavailable', retryable: true }, 503); }
   };
