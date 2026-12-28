@@ -79,3 +79,23 @@ test('push captures approved alias link once and fallback delivery stays a dupli
  expect((await post('email',{message:'Use this one-time link within 15 minutes:\n'+link,sender:'signin@example.test',recipient:'alias@example.test',authenticated_domain:'example.test',message_id:'alias-link',received_at:new Date(clock).toISOString()},sources.personal.token)).reason).toBe('duplicate');
  expect((await post('claim',{id:recent.items[0].id,service:'Afterspan'})).link).toBe(link);
 });
+
+test('bank mail goes once to the spending inbox, only from chosen mailboxes, and is retried after a failure',async()=>{
+ const sent:any[]=[],queries:string[]=[];let up=false;
+ const network:any=async(url:any)=>{url=String(url);
+  if(url.endsWith('/certs'))return Response.json({keys:[jwk]});
+  if(url.endsWith('/token'))return Response.json({access_token:'synthetic-access'});
+  if(url.endsWith('/profile'))return Response.json({emailAddress:'owner@example.test'});
+  if(url.endsWith('/watch'))return Response.json({expiration:String(Date.now()+604800000)});
+  if(url.includes('/messages?')){const q=new URL(url).searchParams.get('q')!;queries.push(q);return Response.json({messages:q.includes('from:bank')?[{id:'bank-a'}]:[]});}
+  return Response.json({id:'bank-a',internalDate:'1797750000000',labelIds:['INBOX'],payload:{headers:[{name:'Subject',value:'Alert'},{name:'From',value:'Bank <alerts@bank.test>'}],mimeType:'text/plain',body:{data:Buffer.from('Rs.10 debited').toString('base64url')}}});
+ };
+ const relay=async(body:any)=>{sent.push(body);return up?{accepted:true}:null;};
+ const make=(mail:any)=>createGmailPush(config,sources,createBridge('sms-key',{agent:'read-key'},Date.now,sources),network,Date.now,relay,mail);
+ const event=(push:any)=>push.handle(new Request(audience,{method:'POST',headers:{authorization:bearer()},body:JSON.stringify({subscription:config.subscription,message:{data:Buffer.from(JSON.stringify({emailAddress:'owner@example.test',historyId:'101'})).toString('base64url')}})}));
+ const off=make({other:'from:bank'});await off.start();await Bun.sleep(5);expect(sent).toHaveLength(0);
+ const push=make({personal:'from:bank'});await push.start();await Bun.sleep(5);up=true;
+ expect((await event(push)).status).toBe(200);await Bun.sleep(5);expect((await event(push)).status).toBe(200);await Bun.sleep(5);
+ expect(sent).toHaveLength(2);expect(sent[1]).toEqual({source:'email',message:'Alert\nRs.10 debited',sender:'Bank <alerts@bank.test>',received_at:new Date(1797750000000).toISOString()});
+ expect(queries).toContain('newer_than:1d from:bank');
+});

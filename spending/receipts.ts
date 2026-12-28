@@ -98,7 +98,7 @@ function merchantOf(text: string, kind: Receipt['kind']) {
 
 const BANKS: [string, RegExp][] = [['HDFC', /\bhdfc/i], ['ICICI', /\bicici/i], ['SBI', /\b(?:sbi|state bank of india)/i], ['Axis', /\baxis\b/i], ['Kotak', /\bkotak/i], ['PNB', /\b(?:pnb|punjab national)/i],
   ['Bank of Baroda', /\b(?:bob|bank of baroda)/i], ['Canara', /\bcanara/i], ['Union Bank', /\bunion bank/i], ['IDFC First', /\bidfc/i], ['IndusInd', /\bindusind/i], ['Yes Bank', /\byes ?bank/i], ['Federal', /\bfederal bank/i],
-  ['RBL', /\brbl/i], ['AU', /\bau (?:small|bank)/i], ['HSBC', /\bhsbc/i], ['Standard Chartered', /\b(?:standard chartered|scb)\b/i], ['American Express', /\b(?:amex|american express)/i], ['OneCard', /\bonecard/i]];
+  ['RBL', /\brbl/i], ['AU', /\bau (?:small|bank)/i], ['HSBC', /\bhsbc/i], ['Standard Chartered', /\b(?:standard chartered|scb)\b/i], ['American Express', /\b(?:amex|american ?express)/i], ['OneCard', /\bonecard/i]];
 // The first bank named is the owner's. A UPI address such as shop@okhdfcbank names the other side's bank, so it is skipped.
 const bankOf = (text: string) => BANKS.map(([name, words]) => ({ name, at: text.search(words) })).filter(b => b.at >= 0).sort((a, b) => a.at - b.at)[0]?.name ?? null;
 function methodOf(text: string, kind: Receipt['kind']): Method {
@@ -135,4 +135,55 @@ export function parseReceipt(message: string, received: number, sender = ''): Re
   if (!when.date) needs.push('date');
   if (!category && kind !== 'received' && kind !== 'transfer') needs.push('category');
   return { status: needs.length ? 'unsure' : 'read', kind, amount: money?.amount ?? null, currency: money?.currency ?? null, merchant, ...when, last4, bank: bankOf(body.replace(/\S+@\S+/g, ' ')) ?? bankOf(sender), method: methodOf(body, kind), category, needs };
+}
+
+// Bank emails carry footers full of other shops, cards and advice, so only the payment itself is read.
+// Each row is one bank wording: what kind it is, and where the amount, shop and account are. An unlisted wording falls back to its one sentence about money.
+const SUM = String.raw`(?<sum>(?:INR|Rs\.?|₹|USD|EUR|GBP|AED|SGD)\s*[\d,]+(?:\.\d+)?)`, ACCOUNT = String.raw`(?<account>[*xX\d]+)`, SHOP = '(?<shop>.{2,60}?)';
+const MAILS: [Receipt['kind'], Method, string][] = [
+  // ICICI
+  ['spent', 'credit card', String.raw`credit card ${ACCOUNT} has been used for a transaction of ${SUM} on (?<when>.{6,30}?)\. Info: ${SHOP}\.?(?= (?:The|Your|If|In case|Available)\b|$)`],
+  ['transfer', 'bank account', String.raw`received (?:a )?payment of ${SUM} (?:on|towards|for) your .{0,40}?credit card(?: account)?(?: ${ACCOUNT})?`],
+  ['spent', 'autopay', String.raw`successfully processed your payment of ${SUM} towards ${SHOP}(?=\.? (?:on|from|through|via|using|by|as per|The|Your|If|for)\b|\.(?: |$)|, )`],
+  // HDFC
+  ['spent', 'credit card', String.raw`${SUM} (?:has been|is|was) debited from your .{0,30}?credit card \(?ending (?:in |with )?${ACCOUNT}\)?,? (?:towards|at|paid to|to)(?: VPA)? ${SHOP}(?=,? on \d| Date\b|\.(?: |$)|$)`],
+  ['spent', 'UPI', String.raw`${SUM} (?:has been|is|was) debited from (?:your )?(?:account|a/c)(?: ending)? ${ACCOUNT} to (?:VPA )?${SHOP}(?= on \d|\.(?: |$)|$)`],
+  ['refund', 'card', String.raw`(?:transaction )?reversal of ${SUM} has been initiated.{0,300}?From Merchant ?: ?${SHOP}(?= Date\b)`],
+  // IDFC First: a debit email names no shop.
+  ['transfer', 'bank account', String.raw`Payment of ${SUM} (?:was|has been) received on your .{0,40}?credit card(?: (?:ending )?${ACCOUNT})?`],
+  ['spent', 'bank transfer', String.raw`Your beneficiary ${SHOP} has received ${SUM}`],
+  ['spent', 'bank account', String.raw`Your A/C ${ACCOUNT} has been debited (?:by|with|for) ${SUM} on (?<when>[^ ]+)`],
+  ['received', 'bank account', String.raw`Your A/C ${ACCOUNT} has been credited (?:by|with|for) ${SUM} on (?<when>[^ ]+)(?:.{0,80}?received from ${SHOP}(?=\.(?: |$)|,| on\b| via\b| New\b))?`],
+  // Axis and Federal use labels.
+  ['spent', 'credit card', String.raw`Transaction Amount ?(?:\(INR\))? ?: ?${SUM} Merchant Name ?: ?${SHOP} (?:Axis Bank )?Credit Card(?: No\.?| number)? ?:? ?${ACCOUNT} Date`],
+  ['spent', 'credit card', String.raw`Transaction Amount ?(?:\(INR\))? ?: ?${SUM} Merchant Name ?: ?${SHOP}(?= (?:Axis Bank|Card|Credit|Date|Transaction|Available|Total|If)\b|$)`],
+  ['spent', 'credit card', String.raw`for your payment on .{6,300}?Credit Card ending (?:in |with )?${ACCOUNT}.{0,60}?Amount ?:? ?${SUM} Merchant ?:? ?${SHOP}(?= (?:Date|Transaction|Card|If|For|Thank|Status|Reference|Category|Location|Type)\b|\.(?: |$)|$)`],
+];
+const DELIVERS_CODE = new RegExp(`${CODE.source}[^.]{0,40}\\b\\d{4,8}\\b|\\b\\d{4,8}\\b[^.]{0,40}${CODE.source}`, 'i');
+
+// `message` is the subject on the first line, then the body as text.
+export function parseMail(message: string, received: number, sender = ''): Receipt | Ignored {
+  const lines = withoutUrls(message.normalize('NFKC')).replace(/\r\n?/g, '\n').trim().split('\n'), subject = lines[0];
+  const flat = lines.slice(lines.length > 1 ? 1 : 0).join(' ').replace(/[\s\u200b-\u200f\u034f\ufeff]+/g, ' ').trim();
+  if (DELIVERS_CODE.test(`${subject}. ${flat}`.replace(CODE_ADVICE, ' '))) return { status: 'ignored', reason: 'login_code' };
+  if (UNFINISHED.test(subject)) return { status: 'ignored', reason: 'not_completed' };
+  const bank = bankOf(sender);
+  for (const [kind, method, wording] of MAILS) {
+    const found = flat.match(new RegExp(wording, 'i'));
+    if (!found) continue;
+    if (UNFINISHED.test(found[0])) return { status: 'ignored', reason: 'not_completed' };
+    const { sum, shop = '', account = '', when = '' } = found.groups!, money = amountOf(sum);
+    const name = shop.replace(/^(?:UPI|POS|ECOM|IMPS)[-/ *]+(?:\d+[-/ *]*)?/i, '').replace(/^VPA /i, '').replace(/[.,\-\s]+$/, '').trim();
+    const merchant = kind === 'transfer' || name.length < 2 || /^\d+$/.test(name) ? null : name;
+    const category = merchant ? CATEGORIES.find(([, names]) => names.test(merchant))?.[0] ?? null : null;
+    // Nearly every bank email is sent within minutes, so an unreadable date falls back to its arrival.
+    const read = dateOf(when || flat.slice(found.index, found.index! + found[0].length + 60), received), date = read.date ? read : { date: india(received), date_source: 'arrival' as const };
+    const needs: Need[] = [];
+    if (!money) needs.push('amount');
+    if (!merchant && kind !== 'transfer') needs.push('merchant');
+    if (!category && kind !== 'received' && kind !== 'transfer') needs.push('category');
+    return { status: needs.length ? 'unsure' : 'read', kind, amount: money?.amount ?? null, currency: money?.currency ?? null, merchant, ...date, last4: account.match(/(?<!\d)\d{4}$|\d{4}$/)?.[0] ?? null, bank, method, category, needs };
+  }
+  const sentence = flat.split(/(?<=[\w)]{2}\.)(?<!\b(?:[Nn]o|[Rr]s|[Rr]ef)\.) (?=[A-Z])/).find(part => [...part.matchAll(MONEY)].some(m => !HOLDING.test(part.slice(0, m.index))));
+  return sentence ? parseReceipt(sentence.slice(-600), received, sender) : { status: 'ignored', reason: 'not_a_receipt' };
 }

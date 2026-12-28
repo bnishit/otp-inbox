@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createBridge, parseOtp } from './bridge';
-import { relayPayments } from './payments';
+import { createRelay, relayPayments } from './payments';
 import { parseReceipt } from './spending/receipts';
 import examples from './spending/receipt-examples.json';
 
@@ -9,12 +9,12 @@ const ingest = 'i'.repeat(40), reader = 'r'.repeat(40), spending = 's'.repeat(40
 const noCode: any = { resolve: async () => ({ reason: 'no_code', code: null }), snapshot: () => ({}) };
 function fixture(fail = 0, resolver?: any) {
   const sent: any[] = [];
-  const handler = relayPayments(createBridge(ingest, { codex: reader }, Date.now, {}, [], undefined, resolver), ingest, 'https://spend.test/v1/message', spending, async (url, init) => {
+  const handler = relayPayments(createBridge(ingest, { codex: reader }, Date.now, {}, [], undefined, resolver), ingest, createRelay('https://spend.test/v1/message', spending, async (url, init) => {
     if (fail-- > 0) throw Error('down');
     const body = JSON.parse(init.body as string), receipt = parseReceipt(body.message, Date.parse(body.received_at));
     sent.push({ url, key: (init.headers as any).authorization, ...body });
     return Response.json(receipt.status === 'ignored' ? { accepted: false, reason: receipt.reason } : { accepted: true });
-  });
+  }));
   const post = async (path: string, data: object, key = ingest) => {
     const r = await handler(new Request('https://bridge.test/v1/' + path, { method: 'POST', headers: { authorization: 'Bearer ' + key }, body: JSON.stringify(data) }));
     return { status: r.status, body: await r.json() as any };

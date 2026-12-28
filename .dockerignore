@@ -11,3 +11,4 @@ email/*
 !spending/
 spending/*.test.ts
 spending/receipt-examples.json
+spending/mail-examples.json

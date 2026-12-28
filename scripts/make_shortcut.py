@@ -33,7 +33,7 @@ root = Path(__file__).resolve().parents[1]
 label = re.search(r'const LABEL = /(.*)/ig;', (root/'bridge.ts').read_text()).group(1)
 wanted = '(?=.*(?:' + label + r')).+|\s*(?=[A-Z\d-]*\d)[A-Z\d-]{4,12}\s*'
 if args.payments:
-    payment = re.search(r'const PAYMENT = /\^(.*)/i;', (root/'payments.ts').read_text()).group(1).replace(r'[\s\S]', '.')
+    payment = re.search(r'const PAYMENT = /\^(.*)/is;', (root/'payments.ts').read_text()).group(1)
     wanted += '|' + payment + '.+'
 phone_pattern = '(?is)^(?:' + wanted + ')$'
 name, config = 'OTP Inbox', json.loads(args.settings.read_text())

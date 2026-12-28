@@ -1,4 +1,5 @@
 import {createPublicKey, verify} from 'node:crypto';
+import type {Relay} from '../payments';
 import {otpMailText, otpMailExcerpt, otpMailIdentity} from './mail.js';
 
 type Source = {email: string; label: string; token: string; aliases?: string[]};
@@ -34,7 +35,7 @@ export function googlePushVerifier(audience: string, serviceAccount: string, net
   };
 }
 
-export function createGmailPush(config: Config, sources: Record<string,Source>, bridge: (req:Request)=>Promise<Response>, network: Fetch=fetch, now=Date.now) {
+export function createGmailPush(config: Config, sources: Record<string,Source>, bridge: (req:Request)=>Promise<Response>, network: Fetch=fetch, now=Date.now, relay?:Relay, bankMail:Record<string,string>={}) {
   const verifyPush = googlePushVerifier(config.audience,config.serviceAccount,network,now);
   const tokens = new Map<string,{value:string; expires:number}>();
   const seen = new Map<string,number>();
@@ -64,27 +65,46 @@ export function createGmailPush(config: Config, sources: Record<string,Source>, 
     if (!response.ok) {if(response.status===401)tokens.delete(id);throw Error('Gmail request failed');}
     return response.json();
   };
-  const heartbeat = (id:string,status:string) => post(id,'/v1/source-heartbeat',{status,checked_at:new Date(now()).toISOString(),
-    push_status:watches.get(id)?.status||'awaiting_watch',watch_expires_at:watches.get(id)?.expires?new Date(watches.get(id)!.expires).toISOString():null,last_push_at:watches.get(id)?.lastPush||null});
+  const open = async (id:string,item:{id:string}) => {
+    const mail=await gmail(id,'messages/'+encodeURIComponent(item.id)+'?format=full');
+    const header=(name:string)=>(mail.payload?.headers||[]).find((h:any)=>h.name.toLowerCase()===name)?.value||'';
+    return {mail,received:Number(mail.internalDate),sender:header('from'),subject:header('subject'),
+      text:otpMailText(mail.payload,data=>Buffer.from(data,'base64url').toString('utf8'))};
+  };
+  const search = async (id:string,q:string):Promise<{id:string}[]> => (await gmail(id,'messages?maxResults=50&q='+encodeURIComponent(q))).messages||[];
+  const heartbeat = (id:string,status:string) => {
+    const watch=watches.get(id);
+    return post(id,'/v1/source-heartbeat',{status,checked_at:new Date(now()).toISOString(),
+      push_status:watch?.status||'awaiting_watch',watch_expires_at:watch?.expires?new Date(watch.expires).toISOString():null,last_push_at:watch?.lastPush||null});
+  };
   const scan = async (id:string) => {
     const cutoff=now()-600000;
     for(const [key,expiry]of seen)if(expiry<=now())seen.delete(key);
-    const q=encodeURIComponent('after:'+Math.floor(cutoff/1000)+' -in:spam -in:trash '+labels);
-    const found=await gmail(id,'messages?maxResults=50&q='+q);
-    for(const item of found.messages||[]) {
+    for(const item of await search(id,'after:'+Math.floor(cutoff/1000)+' -in:spam -in:trash '+labels)) {
       const key=id+':'+item.id;
       if(seen.has(key))continue;
-      const mail=await gmail(id,'messages/'+encodeURIComponent(item.id)+'?format=full');
-      const tags=mail.labelIds||[],received=Number(mail.internalDate);
+      const {mail,received,sender,subject,text}=await open(id,item);
+      const tags=mail.labelIds||[];
       if(tags.includes('SPAM')||tags.includes('TRASH')||(tags.includes('SENT')&&!tags.includes('INBOX'))||!Number.isFinite(received)||received<=cutoff||received>now()+15000)continue;
-      const header=(name:string)=>(mail.payload?.headers||[]).find((h:any)=>h.name.toLowerCase()===name)?.value||'';
-      const message=otpMailExcerpt(header('subject'),otpMailText(mail.payload,data=>Buffer.from(data,'base64url').toString('utf8')));
+      const message=otpMailExcerpt(subject,text);
       if(!message){seen.set(key,now()+600000);continue;}
-      const receipt=await post(id,'/v1/email',{...otpMailIdentity(mail.payload?.headers || []),capture_method:'gmail_push',message,message_id:item.id,sender:header('from'),received_at:new Date(received).toISOString()});
+      const receipt=await post(id,'/v1/email',{...otpMailIdentity(mail.payload?.headers || []),capture_method:'gmail_push',message,message_id:item.id,sender,received_at:new Date(received).toISOString()});
       if(receipt.accepted||['duplicate','expired','not_recognized_as_otp','recipient_not_approved','ambiguous_recipient','stale_or_missing_timestamp'].includes(receipt.reason))seen.set(key,now()+600000);
       else throw Error('Inbox did not accept delivery');
     }
     await heartbeat(id,'ok');
+    void payments(id).catch(()=>console.error('payment_mail_failed'));
+  };
+  // Bank emails, for mailboxes with a search in SPENDING_MAIL. A day back, so a short outage loses nothing; repeats are dropped.
+  const payments = async (id:string) => {
+    if(!relay||!bankMail[id])return;
+    for(const item of await search(id,'newer_than:1d '+bankMail[id])) {
+      const key='$'+id+item.id;
+      if(seen.has(key))continue;
+      seen.set(key,now()+864e5);
+      const saved=await open(id,item).then(m=>relay({source:'email',message:m.subject+'\n'+m.text.slice(0,30000),sender:m.sender,received_at:new Date(m.received).toISOString()})).catch(()=>null);
+      if(!saved)seen.delete(key);
+    }
   };
   const enqueue = (id:string,action:()=>Promise<void>) => {
     const task=(queues.get(id)||Promise.resolve()).catch(()=>{}).then(action);
@@ -109,7 +129,7 @@ export function createGmailPush(config: Config, sources: Record<string,Source>, 
   };
   return {
     async start() {await Promise.all(active.map(id=>enqueue(id,()=>renew(id))));},
-    async renewDue() {await Promise.all(active.filter(id=>(watches.get(id)?.expires||0)<now()+86400000 || (watches.get(id)?.renewed||0)<=now()-86400000).map(id=>enqueue(id,()=>renew(id))));},
+    async renewDue() {await Promise.all(active.filter(id=>{const watch=watches.get(id);return !watch||watch.expires<now()+86400000||watch.renewed<=now()-86400000;}).map(id=>enqueue(id,()=>renew(id))));},
     async handle(req:Request):Promise<Response|null> {
       if(new URL(req.url).pathname!=='/v1/gmail/push')return null;
       if(req.method!=='POST')return json({error:'not_found'},404);
