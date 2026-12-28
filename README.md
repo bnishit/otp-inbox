@@ -17,6 +17,8 @@ The browser and SMS observation pilot is included in `main` ([merged PR #5](http
 | Let an agent finish a login | List → wait → matched claim through MCP or REST | Every reader can access the deployment; OTP retrieval is not payment authorization |
 | Read varied SMS/email codes with AI | Optional Decisions selection chooses a literal candidate; guarded repair learns only from synthetic regressions | Off by default; requires actual API evaluation before activation; action permissions stay separate |
 
+A separate [spending inbox](docs/spending.md) for bank messages is built but tested only on made-up data.
+
 No hosted account or permanent code database. The core bridge needs no AI key; optional [AI extraction and repair](docs/sms-observation.md) needs your OpenAI key and API usage. MIT licensed.
 
 ## Evidence and direction

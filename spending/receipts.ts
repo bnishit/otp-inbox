@@ -1,7 +1,9 @@
 // Reads one bank message into a receipt with fixed rules. Web APIs only: no Bun or Node imports, no AI and no network.
 // A detail the message does not state clearly is null and listed in `needs`, so a person can be asked. Never guess.
-import {withoutUrls} from './login';
+import {withoutUrls} from '../login';
 
+// The calendar day in India for a moment in time.
+export const india = (time: number) => new Date(time + 5.5 * 3_600_000).toISOString().slice(0, 10);
 export type Need = 'amount' | 'merchant' | 'date' | 'category';
 export type Receipt = {
   status: 'read' | 'unsure'; kind: 'spent' | 'received' | 'refund' | 'transfer'; amount: string | null; currency: string | null;
@@ -39,7 +41,6 @@ const HOLDING = /\b(?:bal(?:ance)?|lmt|limit|outstanding|o\/s)\b(?:\s+(?:is|in|o
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const DATE = /\b(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})[-/. ]?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[-/. ,]*(\d{4}|\d{2})|(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2}))(?!\d)/ig;
 const DAY = 86_400_000;
-const india = (time: number) => new Date(time + 5.5 * 3_600_000).toISOString().slice(0, 10);
 
 function amountOf(text: string) {
   const found = new Map<string, { amount: string; currency: string }>();

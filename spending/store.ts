@@ -1,0 +1,102 @@
+import {SQL} from 'bun';
+import type {Need, Receipt} from './receipts';
+
+export type Source = 'sms' | 'email';
+export type Row = { id: string; received_at: string; kind: Receipt['kind']; amount_minor: number | null; currency: string | null;
+  merchant: string | null; label: string | null; date: string | null; last4: string | null; category: string | null; sources: string };
+export type Question = Row & { question_id: string; needs: Need[]; asked_at: string };
+export type Changes = Partial<Pick<Row, 'amount_minor' | 'currency' | 'label' | 'date' | 'category' | 'kind'>>;
+
+const row = (r: any): Row => ({ id: r.id, received_at: r.received_at, kind: r.kind, amount_minor: r.amount_minor === null ? null : Number(r.amount_minor), currency: r.currency,
+  merchant: r.merchant, label: r.label, date: r.date, last4: r.last4, category: r.category, sources: r.sources });
+const question = (r: any): Question => ({ ...row(r), question_id: r.question_id, needs: r.needs.split(','), asked_at: r.asked_at });
+// A phone retries a text within minutes; a mailbox check can return the same email days later.
+const REPEAT = { sms: 10 * 60_000, email: 7 * 24 * 3_600_000 }, OTHER_CHANNEL = 24 * 3_600_000;
+
+// Postgres when hosted; `sqlite://:memory:` for tests and the demo. The SQL is the same for both.
+// Message text is never stored, only a hash used to notice a repeat.
+export async function createSpendingStore(url: string) {
+  const sqlite = url.startsWith('sqlite:');
+  const sql = sqlite ? new SQL(url) : new SQL(url, { max: 3, connectionTimeout: 5 });
+  if (sqlite) await sql`PRAGMA foreign_keys = ON`;
+  await sql`CREATE TABLE IF NOT EXISTS spending_receipts (
+    id TEXT PRIMARY KEY, digest TEXT NOT NULL, other_digest TEXT, received_at TEXT NOT NULL, kind TEXT NOT NULL, amount_minor BIGINT, currency TEXT,
+    merchant TEXT, label TEXT, date TEXT, last4 TEXT, category TEXT, sources TEXT NOT NULL)`;
+  await sql`CREATE INDEX IF NOT EXISTS spending_receipts_time ON spending_receipts (received_at)`;
+  await sql`CREATE TABLE IF NOT EXISTS spending_questions (
+    id TEXT PRIMARY KEY, receipt_id TEXT NOT NULL UNIQUE REFERENCES spending_receipts(id) ON DELETE CASCADE,
+    needs TEXT NOT NULL, status TEXT NOT NULL, asked_at TEXT NOT NULL, answered_at TEXT, answered_by TEXT)`;
+  // One server owns this store, so running writes one at a time is enough to stop two copies of a message racing.
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => { const next = last.then(work, work); last = next.catch(() => {}); return next; };
+  const iso = (time: number) => new Date(time).toISOString();
+
+  return {
+    add: (receipt: Receipt, amount_minor: number | null, digest: string, source: Source, received: number, now: number) => inTurn(async () => {
+      const [repeat] = await sql`SELECT id FROM spending_receipts WHERE (digest = ${digest} OR other_digest = ${digest})
+        AND received_at >= ${iso(received - REPEAT[source])} AND received_at <= ${iso(received + REPEAT[source])}`;
+      if (repeat) return { id: repeat.id as string, duplicate: true, asked: false };
+      // The bank's text and email about one payment differ in wording. Each receipt can absorb only one from the other channel.
+      if (amount_minor !== null && receipt.date) {
+        const [same] = await sql`SELECT id FROM spending_receipts WHERE sources = ${source === 'sms' ? 'email' : 'sms'} AND kind = ${receipt.kind}
+          AND amount_minor = ${amount_minor} AND currency = ${receipt.currency} AND date = ${receipt.date}
+          AND (last4 = ${receipt.last4} OR last4 IS NULL OR ${receipt.last4 ?? ''} = '')
+          AND received_at >= ${iso(received - OTHER_CHANNEL)} AND received_at <= ${iso(received + OTHER_CHANNEL)} ORDER BY received_at LIMIT 1`;
+        if (same) { await sql`UPDATE spending_receipts SET sources = 'sms+email', other_digest = ${digest} WHERE id = ${same.id}`; return { id: same.id as string, duplicate: true, asked: false }; }
+      }
+      let { category } = receipt, needs = receipt.needs;
+      if (receipt.merchant && receipt.kind === 'spent') {
+        // Reuse the latest choice for this merchant, so one answer is enough for a shop.
+        const [known] = await sql`SELECT category FROM spending_receipts WHERE lower(merchant) = ${receipt.merchant.toLowerCase()} AND kind = 'spent' AND category IS NOT NULL ORDER BY received_at DESC LIMIT 1`;
+        if (known) { category = known.category; needs = needs.filter(need => need !== 'category'); }
+      }
+      const id = crypto.randomUUID();
+      await sql.begin(async tx => {
+        await tx`INSERT INTO spending_receipts (id, digest, received_at, kind, amount_minor, currency, merchant, label, date, last4, category, sources)
+          VALUES (${id}, ${digest}, ${iso(received)}, ${receipt.kind}, ${amount_minor}, ${receipt.currency}, ${receipt.merchant}, ${null}, ${receipt.date}, ${receipt.last4}, ${category}, ${source})`;
+        if (needs.length) await tx`INSERT INTO spending_questions (id, receipt_id, needs, status, asked_at) VALUES (${crypto.randomUUID()}, ${id}, ${needs.join(',')}, 'open', ${iso(now)})`;
+      });
+      return { id, duplicate: false, asked: needs.length > 0 };
+    }),
+    // A receipt with an unknown date sits on the day it arrived.
+    async all(): Promise<Row[]> { return (await sql`SELECT * FROM spending_receipts ORDER BY COALESCE(date, substr(received_at, 1, 10)) DESC, received_at DESC, id`).map(row); },
+    async questions(): Promise<Question[]> {
+      return (await sql`SELECT r.*, q.id AS question_id, q.needs, q.asked_at FROM spending_questions q JOIN spending_receipts r ON r.id = q.receipt_id WHERE q.status = 'open' ORDER BY q.asked_at, q.id`).map(question);
+    },
+    async question(id: string): Promise<{ status: string; question: Question } | null> {
+      const [found] = await sql`SELECT r.*, q.id AS question_id, q.needs, q.asked_at, q.status FROM spending_questions q JOIN spending_receipts r ON r.id = q.receipt_id WHERE q.id = ${id}`;
+      return found ? { status: found.status, question: question(found) } : null;
+    },
+    // `expected` guards an answer: it is refused if another place answered the same question first.
+    change: (id: string, changes: Changes, by: string, now: number, expected?: { question: string; needs: Need[] }) => inTurn(async () => {
+      const [found] = await sql`SELECT * FROM spending_receipts WHERE id = ${id}`;
+      const [asked] = await sql`SELECT * FROM spending_questions WHERE receipt_id = ${id}`;
+      if (!found) return null;
+      if (expected && (asked?.id !== expected.question || asked.status !== 'open' || asked.needs !== expected.needs.join(','))) return 'conflict' as const;
+      const next = { ...row(found), ...changes };
+      const missing: Record<Need, boolean> = { amount: next.amount_minor === null, merchant: !next.merchant && !next.label, date: !next.date, category: !next.category };
+      const left = asked?.status === 'open' ? (asked.needs.split(',') as Need[]).filter(need => missing[need] && !(next.kind === 'transfer' && (need === 'merchant' || need === 'category'))) : [];
+      await sql.begin(async tx => {
+        await tx`UPDATE spending_receipts SET amount_minor = ${next.amount_minor}, currency = ${next.currency}, label = ${next.label}, date = ${next.date}, category = ${next.category}, kind = ${next.kind} WHERE id = ${id}`;
+        if (asked?.status === 'open') await (left.length ? tx`UPDATE spending_questions SET needs = ${left.join(',')} WHERE id = ${asked.id}`
+          : tx`UPDATE spending_questions SET status = 'answered', answered_at = ${iso(now)}, answered_by = ${by} WHERE id = ${asked.id}`);
+        if (!changes.category || next.kind !== 'spent' || !next.merchant) return;
+        // The same shop may be waiting more than once. One answer settles its category for all of them.
+        const waiting = await tx`SELECT q.id, q.needs, q.receipt_id FROM spending_questions q JOIN spending_receipts r ON r.id = q.receipt_id
+          WHERE q.status = 'open' AND r.id <> ${id} AND r.kind = 'spent' AND r.category IS NULL AND lower(r.merchant) = ${next.merchant.toLowerCase()}`;
+        for (const other of waiting) {
+          const rest = other.needs.split(',').filter((need: string) => need !== 'category');
+          await tx`UPDATE spending_receipts SET category = ${next.category} WHERE id = ${other.receipt_id}`;
+          await (rest.length ? tx`UPDATE spending_questions SET needs = ${rest.join(',')} WHERE id = ${other.id}`
+            : tx`UPDATE spending_questions SET status = 'answered', answered_at = ${iso(now)}, answered_by = ${by} WHERE id = ${other.id}`);
+        }
+      });
+      return { receipt: next, still_needed: left };
+    }),
+    remove: (id: string) => inTurn(async () => (await sql`DELETE FROM spending_receipts WHERE id = ${id} RETURNING id`).length > 0),
+    removeAll: () => inTurn(async () => (await sql`DELETE FROM spending_receipts RETURNING id`).length),
+    prune: (before: number) => inTurn(async () => { await sql`DELETE FROM spending_receipts WHERE received_at < ${iso(before)}`; }),
+    close: () => sql.close(),
+  };
+}
+export type SpendingStore = Awaited<ReturnType<typeof createSpendingStore>>;
