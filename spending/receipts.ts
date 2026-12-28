@@ -97,7 +97,7 @@ function merchantOf(text: string, kind: Receipt['kind']) {
 }
 
 const BANKS: [string, RegExp][] = [['HDFC', /\bhdfc/i], ['ICICI', /\bicici/i], ['SBI', /\b(?:sbi|state bank of india)/i], ['Axis', /\baxis\b/i], ['Kotak', /\bkotak/i], ['PNB', /\b(?:pnb|punjab national)/i],
-  ['Bank of Baroda', /\b(?:bob|bank of baroda)/i], ['Canara', /\bcanara/i], ['Union Bank', /\bunion bank/i], ['IDFC First', /\bidfc/i], ['IndusInd', /\bindusind/i], ['Yes Bank', /\byes ?bank/i], ['Federal', /\bfederal bank/i],
+  ['Bank of Baroda', /\b(?:bob|bank of baroda)/i], ['Canara', /\bcanara/i], ['Union Bank', /\bunion bank/i], ['IDFC First', /\bidfc/i], ['IndusInd', /\bindusind/i], ['Yes Bank', /\byes ?bank/i], ['Federal', /\bfederal ?bank/i],
   ['RBL', /\brbl/i], ['AU', /\bau (?:small|bank)/i], ['HSBC', /\bhsbc/i], ['Standard Chartered', /\b(?:standard chartered|scb)\b/i], ['American Express', /\b(?:amex|american ?express)/i], ['OneCard', /\bonecard/i]];
 // The first bank named is the owner's. A UPI address such as shop@okhdfcbank names the other side's bank, so it is skipped.
 const bankOf = (text: string) => BANKS.map(([name, words]) => ({ name, at: text.search(words) })).filter(b => b.at >= 0).sort((a, b) => a.at - b.at)[0]?.name ?? null;
@@ -155,8 +155,8 @@ const MAILS: [Receipt['kind'], Method, string][] = [
   ['spent', 'bank account', String.raw`Your A/C ${ACCOUNT} has been debited (?:by|with|for) ${SUM} on (?<when>[^ ]+)(?:.{0,80}? paid to ${SHOP}(?=\.(?: |$)))?`],
   ['received', 'bank account', String.raw`Your A/C ${ACCOUNT} has been credited (?:by|with|for) ${SUM} on (?<when>[^ ]+)(?:.{0,80}?received from ${SHOP}(?=\.(?: |$)|,| on\b| via\b| New\b))?`],
   // Axis and Federal use labels.
-  ['spent', 'credit card', String.raw`Transaction Amount ?(?:\(INR\))? ?: ?${SUM} Merchant Name ?: ?${SHOP}(?: AutoPay ID ?:? ?\S+)? (?:Axis Bank )?(?:Credit )?Card(?: No\.?| number)? ?:? ?${ACCOUNT} (?:Date|Available)`],
-  ['spent', 'credit card', String.raw`Transaction Amount ?(?:\(INR\))? ?: ?${SUM} Merchant Name ?: ?${SHOP}(?= (?:Axis Bank|Card|Credit|Date|Transaction|Available|Total|If)\b|$)`],
+  ['spent', 'credit card', String.raw`Transaction Amount ?(?:\(INR\))? ?: ?${SUM} Merchant Name ?: ?${SHOP}(?: AutoPay ID ?:? ?\S+)? (?:Axis Bank )?(?:Credit )?Card(?: No\.?| number)? ?:? ?${ACCOUNT} (?:Date|Available|Max)`],
+  ['spent', 'credit card', String.raw`Transaction Amount ?(?:\(INR\))? ?: ?${SUM} Merchant Name ?: ?${SHOP}(?= (?:AutoPay|Axis Bank|Card|Credit|Date|Transaction|Available|Total|If)\b|$)`],
   ['spent', 'credit card', String.raw`your (?:payment|transaction) on .{6,300}?Credit Card ending (?:in |with )?${ACCOUNT}.{0,60}?Amount ?:? ?${SUM} Merchant ?:? ?${SHOP}(?= (?:Date|Transaction|Card|If|For|Thank|Status|Reference|Category|Location|Type|You|Not you|This)\b|\.(?: |$)|$)`],
 ];
 const DELIVERS_CODE = new RegExp(`${CODE.source}[^.]{0,40}\\b\\d{4,8}\\b|\\b\\d{4,8}\\b[^.]{0,40}${CODE.source}`, 'i');
