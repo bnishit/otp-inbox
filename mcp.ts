@@ -3,6 +3,7 @@ import {equal} from './bridge';
 
 const routes: Record<string,string> = {otp_list_recent:'/v1/recent',otp_wait_for:'/v1/recent',otp_claim:'/v1/claim',otp_history:'/v1/history'};
 const instructions='Match service, request time and account before claim. Never print or save codes or links. OTP access does not authorize payments, security changes or forwarding codes.';
+const about={capabilities:{tools:{}},serverInfo:{name:'otp-inbox',version:'0.1.0'},instructions};
 const listed=tools.map(tool=>({...tool,annotations:{readOnlyHint:tool.name!=='otp_claim',destructiveHint:false,openWorldHint:false}}));
 const json = (body:unknown,status=200) => Response.json(body,{status,headers:{'cache-control':'no-store'}});
 
@@ -19,8 +20,8 @@ export function createMcp(bridge:(r:Request)=>Promise<Response>, clients:Record<
     catch{return json({error:'invalid_jsonrpc'},400);}
     const send=(result:unknown)=>json({jsonrpc:'2.0',id:rpc.id??null,result});
     if(rpc.method.startsWith('notifications/'))return new Response(null,{status:202});
-    if(rpc.method==='server/discover')return send({supportedVersions:['2026-07-28'],capabilities:{tools:{}},serverInfo:{name:'otp-inbox',version:'0.1.0'},instructions});
-    if(rpc.method==='initialize')return send({protocolVersion:'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'otp-inbox',version:'0.1.0'},instructions});
+    if(rpc.method==='server/discover')return send({supportedVersions:['2026-07-28'],...about});
+    if(rpc.method==='initialize')return send({protocolVersion:'2024-11-05',...about});
     if(rpc.method==='ping')return send({});
     if(rpc.method==='tools/list')return send({tools:listed});
     if(rpc.method!=='tools/call')return json({jsonrpc:'2.0',id:rpc.id??null,error:{code:-32601,message:'Method not found'}});

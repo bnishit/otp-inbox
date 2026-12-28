@@ -6,6 +6,7 @@ import {createMcp} from './mcp';
 import {createGmailPush} from './email/gmail-push';
 import {validateLinkRules} from './login';
 import {createBridge,reply} from './bridge';
+import {createRelay,relayPayments} from './payments';
 
 if (import.meta.main) {
   const ingestKey = Bun.env.OTP_INGEST_TOKEN || '';
@@ -16,9 +17,11 @@ if (import.meta.main) {
   const resolver=Bun.env.OTP_AI_MODE==='resolve'?createOtpResolver({...aiKeys,loadExamples:Bun.env.OTP_POLICY_URL?createExampleLoader(Bun.env.OTP_POLICY_URL):undefined}):undefined;
   const shadow=resolver?undefined:createSmsShadow({enabled:Bun.env.OTP_AI_SHADOW==='true',...aiKeys});
   const audit = Bun.env.OTP_AUDIT_DATABASE_URL ? await createAuditStore(Bun.env.OTP_AUDIT_DATABASE_URL) : undefined;
-  const bridge = traceBridge(createBridge(ingestKey, clients, Date.now, emailSources, validateLinkRules(JSON.parse(Bun.env.OTP_LOGIN_LINK_RULES || '[]')),shadow,resolver,Bun.env.OTP_DIAGNOSTICS_TOKEN||'',audit));
+  const inbox = traceBridge(createBridge(ingestKey, clients, Date.now, emailSources, validateLinkRules(JSON.parse(Bun.env.OTP_LOGIN_LINK_RULES || '[]')),shadow,resolver,Bun.env.OTP_DIAGNOSTICS_TOKEN||'',audit));
+  const relay = Bun.env.SPENDING_URL && Bun.env.SPENDING_KEY ? createRelay(Bun.env.SPENDING_URL,Bun.env.SPENDING_KEY) : undefined;
+  const bridge = relay ? relayPayments(inbox,ingestKey,relay) : inbox;
   const mcp = createMcp(bridge, clients);
-  const push = Bun.env.GMAIL_PUSH_CONFIG ? createGmailPush(JSON.parse(Bun.env.GMAIL_PUSH_CONFIG),emailSources,bridge) : null;
+  const push = Bun.env.GMAIL_PUSH_CONFIG ? createGmailPush(JSON.parse(Bun.env.GMAIL_PUSH_CONFIG),emailSources,bridge,fetch,Date.now,relay,JSON.parse(Bun.env.SPENDING_MAIL||'{}')) : null;
   if (push) await push.start();
   Bun.serve({ port: Number(Bun.env.PORT || 8787), maxRequestBodySize: 16384, idleTimeout: 35,
     fetch: async req => {

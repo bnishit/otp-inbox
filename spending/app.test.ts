@@ -119,6 +119,20 @@ for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['po
     expect((await f.tool('spending_summary')).tips).toEqual(['Food is ₹1,010 higher than at this point last month.', 'You paid SWIGGY 5 times, ₹2,010 in all.', 'Same amount two months running: NETFLIX ₹649. Check you still want any subscriptions.']);
     await f.store.close();
   });
+  check('a card bill and the bank debit that paid it are not spending, in either order', async () => {
+    const f = await fixture(), debit = (n: number) => `Rs.${n} debited from a/c XX1234 on 22-12-26. Avl Bal Rs.900`, bill = (n: number) => `Payment of Rs ${n} received for your Credit Card XX1111 on 21-12-26. Thank you.`;
+    for (const text of [debit(500), bill(500), bill(700), debit(700), 'Rs.500 debited from a/c XX1234 on 22-12-26. Bal Rs.400']) expect((await f.send(text)).accepted).toBe(true);
+    const s = await f.tool('spending_summary');
+    expect(s.currencies[0].spent).toBe('500.00'); expect(s.open_questions).toBe(1);
+    await f.store.close();
+  });
+  check('an imported payment is asked about only when it names someone', async () => {
+    const f = await fixture(), received_at = new Date(NOON - 30 * DAY).toISOString();
+    for (const message of ['Rs.450 debited from a/c XX1234. Avl Bal Rs.900', 'Sent Rs.650 from a/c XX1234 to RAMESH KUMAR.']) expect((await f.post('/v1/import', { message, received_at })).body.accepted).toBe(true);
+    expect((await f.tool('spending_questions')).questions).toHaveLength(1);
+    expect((await f.tool('spending_list')).total).toBe(2);
+    await f.store.close();
+  });
   check('older messages can be imported only with the dashboard key, keeping their dates', async () => {
     const f = await fixture(), old = { message: 'Rs.10 spent on Card XX1111 at SWIGGY.', received_at: new Date(NOON - 60 * DAY).toISOString() };
     expect((await f.post('/v1/message', old, ingest)).body.reason).toBe('stale_or_missing_timestamp');
