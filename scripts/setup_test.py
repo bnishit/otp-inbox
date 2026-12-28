@@ -45,18 +45,20 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(c['storage_key'],storage)
             with self.assertRaises(ValueError):setup.move(c,'https://site.example.test','two words here!!')
 
-    def test_spending_shortcut_uses_only_the_spending_key_and_sends_every_example_payment(self):
+    def test_payments_shortcut_keeps_login_codes_and_adds_every_example_payment(self):
         import plistlib,re,subprocess,sys
+        def make(d,*extra):
+            subprocess.run([sys.executable,str(Path(__file__).with_name('make_shortcut.py')),'--settings',str(Path(d)/'settings.json'),*extra],check=True,capture_output=True)
+            workflow=plistlib.loads((Path(d)/'OTP Inbox.unsigned.shortcut').read_bytes())
+            return [a['WFWorkflowActionParameters'] for a in workflow['WFWorkflowActions']]
         with tempfile.TemporaryDirectory() as d:
-            (Path(d)/'spending.env').write_text('SPENDING_INGEST_TOKEN=capture-key\nSPENDING_OWNER_TOKEN=owner-key\n')
-            subprocess.run([sys.executable,str(Path(__file__).with_name('make_shortcut.py')),'--settings',str(Path(d)/'settings.json'),'--spending','https://spend.example.test'],check=True,capture_output=True)
-            path=Path(d)/'Spending Inbox.unsigned.shortcut';raw=path.read_bytes();workflow=plistlib.loads(raw)
-            self.assertEqual(path.stat().st_mode&0o777,0o600);self.assertNotIn(b'owner-key',raw)
-            actions=[a['WFWorkflowActionParameters'] for a in workflow['WFWorkflowActions']]
-            self.assertEqual(actions[2]['WFURL'],'https://spend.example.test/v1/message')
-            pattern=re.compile(actions[1]['WFMatchTextPattern'])
+            setup.render(setup.create('https://inbox.example.test',[],['codex']),Path(d)/'settings.json')
+            before,after=make(d),make(d,'--payments')
+            self.assertEqual(before[2]['WFURL'],after[2]['WFURL'])
+            codes,both=(re.compile(x[1]['WFMatchTextPattern']) for x in (before,after))
+            for t in ['123456 is your Amazon OTP.','849203','Your login code is 7351']:self.assertTrue(codes.search(t) and both.search(t))
             for e in json.loads((Path(__file__).parents[1]/'spending/receipt-examples.json').read_text()):
-                if 'kind' in e:self.assertTrue(pattern.search(e['text']),e['text'])
-            self.assertFalse(pattern.search('See you at 8, bring the documents'))
+                if 'kind' in e:self.assertEqual(both.search(e['text']).group(0),e['text'])
+            for t in ['See you at 8, bring the documents','Lunch was Rs 300']:self.assertFalse(both.search(t))
 
 if __name__=='__main__':unittest.main()

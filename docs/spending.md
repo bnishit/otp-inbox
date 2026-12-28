@@ -59,18 +59,19 @@ python3 scripts/setup_spending.py --agent chatgpt
 bun --env-file=.local/spending.env run spending/server.ts
 ```
 
-This keeps payments in `.local/spending.sqlite`. When hosted, set `SPENDING_DATABASE_URL` to a private Postgres database, use HTTPS and run one copy. Build it with `docker build -f spending/Dockerfile .`. On Railway, add a second service, set its variable `RAILWAY_DOCKERFILE_PATH` to `spending/Dockerfile`, and check that you are deploying to that service, not the login-code one. Give it its own database and database user, so it can't read the login-code history. It is a separate service because the login-code server is already at the size limit for a Railway Function.
+This keeps payments in `.local/spending.sqlite`. When hosted, set `SPENDING_DATABASE_URL` to a private Postgres database, use HTTPS and run one copy. Build it with `docker build -f spending/Dockerfile .`. On Railway, add a second service, set its variable `RAILWAY_DOCKERFILE_PATH` to `spending/Dockerfile`, and check that you are deploying to that service, not the login-code one. Give it its own database and database user, so it can't read the login-code history. It is a separate service because the login-code server is close to the size limit for a Railway Function, and so spending tools can never read a login code.
 
 `POST /v1/message` with the capture key takes `message`, `received_at` (ISO time) and `source` (`sms` or `email`). Messages more than seven days old are refused. To bring in history, send older messages the same way to `/v1/import` with the dashboard key, as far back as payments are kept. Mailbox capture for bank messages is not set up yet.
 
-## Send new bank texts from an iPhone
+## Send new bank texts from a phone
 
-This needs the [login-code Shortcut](iphone.md) and its Message automation to be working already. On a Mac:
+The phone keeps using the login-code address. Set two variables on the **login-code server** and redeploy it:
 
-```sh
-python3 scripts/make_shortcut.py --spending https://YOUR-SPENDING-ADDRESS
-shortcuts sign --mode people-who-know-me --input '.local/Spending Inbox.unsigned.shortcut' --output '.local/Spending Inbox.shortcut'
-open '.local/Spending Inbox.shortcut'
-```
+| Setting | Meaning |
+| --- | --- |
+| `SPENDING_URL` | `https://YOUR-SPENDING-ADDRESS/v1/message` |
+| `SPENDING_KEY` | The spending inbox's capture key, which can only add messages |
 
-Add it, then open your `OTP Inbox` shortcut and add **Run Shortcut** as the last action: choose `Spending Inbox`, with **Shortcut Input** as its input. Your existing automation then runs both. The Shortcut forwards only texts that mention an amount and a payment word. The first run may ask you to allow the spending address. It holds a private key, so never share it. This has not been tested on a phone yet.
+The login-code server then passes on texts that mention an amount and a payment word and hold no login code. A text that may hold a code is always checked for one first. With AI checking off, a bank text that mentions an OTP and also a stray word in capitals can be mistaken for a login code and not passed on. If the spending inbox is down, it tries twice, then logs `payment_relay_failed` without the message; that payment is lost.
+
+The [login-code Shortcut](iphone.md) drops bank texts on the phone, so its filter has to be wider. Run `python3 scripts/make_shortcut.py --payments`, then either sign and import the new file, or copy its **Match Text** pattern into your existing `OTP Inbox` shortcut, which keeps your automation. This has not been tested on a phone yet.

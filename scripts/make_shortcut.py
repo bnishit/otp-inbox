@@ -27,20 +27,17 @@ def dictionary(items):
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--settings',type=Path,default=DEFAULT)
-parser.add_argument('--spending',metavar='URL',help='Make the Spending Inbox shortcut for this spending service instead')
+parser.add_argument('--payments',action='store_true',help='Also send bank texts, for a server that passes them to the spending inbox')
 args=parser.parse_args()
-label = re.search(r'const LABEL = /(.*)/ig;', (Path(__file__).resolve().parents[1]/'bridge.ts').read_text()).group(1)
-phone_pattern = r'(?is)^(?:(?=.*(?:' + label + r')).+|\s*(?=[A-Z\d-]*\d)[A-Z\d-]{4,12}\s*)$'
-if args.spending:
-    name = 'Spending Inbox'
-    env = dict(line.split('=', 1) for line in (args.settings.parent/'spending.env').read_text().splitlines() if '=' in line)
-    url, headers = validate_url(args.spending)+'/v1/message', {'Authorization': 'Bearer '+env['SPENDING_INGEST_TOKEN']}
-    # An amount and a payment word. The service makes the real decision and refuses login codes.
-    phone_pattern = (r'(?is)^(?=.*(?:\b(?:rs|inr|usd|eur|gbp|aed)\.?\s*\d|₹\s*\d|\b(?:debited|credited) by \d))'
-        r'(?=.*\b(?:debited|credited|spent|withdrawn|wdl|sent|paid|payment|charged|purchase|refund(?:ed)?|revers(?:ed|al)|txn|transaction|money transfer)\b).+$')
-else:
-    name, config = 'OTP Inbox', json.loads(args.settings.read_text())
-    url, headers = config['url']+'/v1/sms', bridge_headers(config, config['ingest_token'])
+root = Path(__file__).resolve().parents[1]
+label = re.search(r'const LABEL = /(.*)/ig;', (root/'bridge.ts').read_text()).group(1)
+wanted = '(?=.*(?:' + label + r')).+|\s*(?=[A-Z\d-]*\d)[A-Z\d-]{4,12}\s*'
+if args.payments:
+    payment = re.search(r'const PAYMENT = /\^(.*)/i;', (root/'payments.ts').read_text()).group(1).replace(r'[\s\S]', '.')
+    wanted += '|' + payment + '.+'
+phone_pattern = '(?is)^(?:' + wanted + ')$'
+name, config = 'OTP Inbox', json.loads(args.settings.read_text())
+url, headers = config['url']+'/v1/sms', bridge_headers(config, config['ingest_token'])
 date_id, match_id = uid(), uid()
 actions = [
     {'WFWorkflowActionIdentifier': 'is.workflow.actions.format.date', 'WFWorkflowActionParameters': {
