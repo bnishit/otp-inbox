@@ -1,9 +1,13 @@
 import {createSpending} from './app';
+import {connectChatGPT} from './chatgpt';
 import {createSpendingStore} from './store';
 import page from './page.html' with {type: 'text'};
 
 const url = Bun.env.SPENDING_DATABASE_URL;
 if (!url) throw Error('SPENDING_DATABASE_URL is missing');
-const app = createSpending(await createSpendingStore(url), { ingest: Bun.env.SPENDING_INGEST_TOKEN || '', owner: Bun.env.SPENDING_OWNER_TOKEN || '',
-  agents: JSON.parse(Bun.env.SPENDING_AGENT_TOKENS || '{}') }, page as unknown as string, Number(Bun.env.SPENDING_RETENTION_DAYS || 90));
+const owner = Bun.env.SPENDING_OWNER_TOKEN || '', address = Bun.env.SPENDING_PUBLIC_URL, hosts = Bun.env.SPENDING_CALLBACK_HOSTS;
+const chatgpt = address ? await connectChatGPT(url, address, owner, { hosts: hosts ? hosts.split(',').map(host => host.trim()).filter(Boolean) : undefined }) : undefined;
+if (chatgpt) setInterval(chatgpt.run, 5000);
+const app = createSpending(await createSpendingStore(url), { ingest: Bun.env.SPENDING_INGEST_TOKEN || '', owner,
+  agents: JSON.parse(Bun.env.SPENDING_AGENT_TOKENS || '{}') }, page as unknown as string, Number(Bun.env.SPENDING_RETENTION_DAYS || 90), Date.now, chatgpt);
 Bun.serve({ port: Number(Bun.env.PORT || 8788), maxRequestBodySize: 16384, fetch: app, error: () => Response.json({ error: 'internal_error' }, { status: 500 }) });

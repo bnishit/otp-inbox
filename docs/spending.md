@@ -39,6 +39,8 @@ Remote MCP at `/mcp`, as authenticated JSON POST like the [login-code tools](api
 
 An answer fills a gap; it can't overwrite an amount or date the bank stated. The first answer closes the question on the dashboard and for every agent. A category you give for a merchant is used for its other waiting payments and its next ones. It is remembered after the payments themselves are deleted; **Delete everything** forgets it. You can correct any category on the dashboard.
 
+ChatGPT needs a sign-in instead of a key, and can be told when a payment arrives. See [Connect ChatGPT](chatgpt-spending.md).
+
 ## How messages are read
 
 `spending/receipts.ts` returns the kind (`spent`, `received`, `refund` or `transfer`), amount, currency, merchant, date and a suggested category.
