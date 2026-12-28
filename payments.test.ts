@@ -52,3 +52,11 @@ test('one failure is retried, and a spending inbox that stays down does not brea
   expect((await down.sms(text)).body).toEqual({ accepted: false, reason: 'not_recognized_as_otp' });
   expect((await down.sms('Your login code is 7351')).body.accepted).toBe(true);
 });
+test('a personal text never reaches the login-code inbox or its AI check', async () => {
+  const seen: string[] = [], resolver = { ...noCode, resolve: async (text: string) => { seen.push(text); return noCode.resolve(); } };
+  const f = fixture(0, resolver);
+  for (const text of ['Hello there, see you at 8', 'I paid the plumber, call 98765', 'Lunch was Rs 300, I paid', '']) expect((await f.sms(text)).body).toEqual({ accepted: false, reason: 'not_recognized_as_otp' });
+  expect(seen).toEqual([]);
+  await f.sms('Your login code is 7351'); await f.sms('849203');
+  expect(seen).toEqual(['Your login code is 7351', '849203']);
+});
