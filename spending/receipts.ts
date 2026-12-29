@@ -11,6 +11,7 @@ export type Receipt = {
   merchant: string | null; date: string | null; date_source: 'message' | 'arrival' | null; last4: string | null;
   bank: string | null; method: Method;
   category: string | null; needs: Need[];
+  /** Set when a model chose the category, so the owner can check it. */ sorted?: 'agent';
 };
 export type Ignored = { status: 'ignored'; reason: 'login_code' | 'not_completed' | 'not_a_receipt' };
 
@@ -64,6 +65,17 @@ function amountOf(text: string) {
   return values.length === 1 && Number(values[0].amount) > 0 ? values[0] : null;
 }
 
+/** Every sum in a message that is not a balance or a limit. Used to check the amount a model says it read. */
+export function amounts(text: string) {
+  const sign = /(?:\b(INR|USD|EUR|GBP|AED|SGD)|\b(Rs)|(₹)|(\$))\.?\s*$/i;
+  return [...text.matchAll(/(?<=^|[\s(:;,=₹$]|\b(?:rs|inr|usd|eur|gbp|aed|sgd)\.?)\d[\d,]*(?:\.\d{1,2})?(?![\d*]|[\/.-]\d|\s*(?:lakhs?|lacs?|crores?|cr|k|mn)\b)/ig)].flatMap(m => {
+    const before = text.slice(0, m.index), by = before.match(sign), written = m[0].replace(/,/g, ''), [whole, paise = ''] = written.split('.');
+    // A long number with no currency is a reference.
+    if (HOLDING.test(before.replace(sign, '')) || whole.length > (by ? 9 : 7) || !Number(written)) return [];
+    return [{ written, amount: `${BigInt(whole)}.${paise.padEnd(2, '0')}`, currency: by ? by[1]?.toUpperCase() || (by[4] ? 'USD' : 'INR') : null }];
+  });
+}
+
 function dateOf(text: string, received: number): Pick<Receipt, 'date' | 'date_source'> {
   const dates = new Set<string | null>();
   for (const m of text.matchAll(DATE)) {
@@ -100,7 +112,7 @@ const BANKS: [string, RegExp][] = [['HDFC', /\bhdfc/i], ['ICICI', /\bicici/i], [
   ['Bank of Baroda', /\b(?:bob|bank of baroda)/i], ['Canara', /\bcanara/i], ['Union Bank', /\bunion bank/i], ['IDFC First', /\bidfc/i], ['IndusInd', /\bindusind/i], ['Yes Bank', /\byes ?bank/i], ['Federal', /\bfederal ?bank/i],
   ['RBL', /\brbl/i], ['AU', /\bau (?:small|bank)/i], ['HSBC', /\bhsbc/i], ['Standard Chartered', /\b(?:standard chartered|scb)\b/i], ['American Express', /\b(?:amex|american ?express)/i], ['OneCard', /\bonecard/i]];
 // The first bank named is the owner's. A UPI address such as shop@okhdfcbank names the other side's bank, so it is skipped.
-const bankOf = (text: string) => BANKS.map(([name, words]) => ({ name, at: text.search(words) })).filter(b => b.at >= 0).sort((a, b) => a.at - b.at)[0]?.name ?? null;
+export const bankOf = (text: string) => BANKS.map(([name, words]) => ({ name, at: text.search(words) })).filter(b => b.at >= 0).sort((a, b) => a.at - b.at)[0]?.name ?? null;
 function methodOf(text: string, kind: Receipt['kind']): Method {
   if (kind === 'transfer') return 'bank account';
   if (/\b(?:withdrawn|wdl|withdrawal|ATM)\b/i.test(text)) return 'cash machine';

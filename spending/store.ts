@@ -57,7 +57,7 @@ export async function createSpendingStore(url: string) {
     if (next.method === 'bank account' && next.kind !== 'transfer') next.method = receipt.method;
     if (next.kind === 'spent' && !next.category && next.merchant) {
       const shopped = await known(next.merchant);
-      next.category = shopped?.category ?? receipt.category; next.sorted = shopped?.sorted ?? null;
+      next.category = shopped?.category ?? receipt.category; next.sorted = shopped ? shopped.sorted : receipt.sorted ?? null;
       if (shopped?.kind === 'transfer') { next.kind = 'transfer'; next.said = 'spent'; }
     }
     const [asked] = await sql`SELECT id, needs FROM spending_questions WHERE receipt_id = ${same.id} AND status = 'open'`;
@@ -97,7 +97,7 @@ export async function createSpendingStore(url: string) {
         if (other && (other.merchant || other.label || other.note || other.said || other.status === 'answered' || !receipt.merchant)) return { id: other.id as string, duplicate: true, asked: false };
         replaced = other?.id ?? null;
       }
-      let { category, kind } = receipt, needs = receipt.needs, said: Row['said'] = null, sorted: string | null = null;
+      let { category, kind } = receipt, needs = receipt.needs, said: Row['said'] = null, sorted: string | null = receipt.sorted ?? null;
       if (receipt.merchant && receipt.kind === 'spent') {
         // The owner's own choice wins over the built-in suggestion.
         const taught = await known(receipt.merchant);

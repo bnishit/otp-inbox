@@ -1,6 +1,7 @@
 // The spending inbox. It runs as its own service with its own keys, so nothing here can reach a login code.
 import {equal, reply} from '../bridge';
-import {fromShop, parseClue, parseMail, parseReceipt, india} from './receipts';
+import {bankOf, fromShop, parseClue, parseMail, parseReceipt, india} from './receipts';
+import type {Reader} from './reader';
 import {shop} from './store';
 import type {Changes, Email, Question, Row, SpendingStore} from './store';
 import type {ChatGPT} from './chatgpt';
@@ -31,7 +32,7 @@ const words = (value: unknown, max: number, name: string) => {
   return text;
 };
 
-export function createSpending(store: SpendingStore, keys: Keys, page: string, retentionDays = 90, now = Date.now, chatgpt?: ChatGPT) {
+export function createSpending(store: SpendingStore, keys: Keys, page: string, retentionDays = 90, now = Date.now, chatgpt?: ChatGPT, read?: Reader) {
   const all = [keys.ingest, keys.owner, ...Object.values(keys.agents)];
   if (all.some(key => typeof key !== 'string' || key.length < 32) || new Set(all).size !== all.length) throw Error('Spending keys must be different and at least 32 characters');
   if (!Number.isInteger(retentionDays) || retentionDays < 1) throw Error('Retention must be a whole number of days');
@@ -184,7 +185,8 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
       const added = await store.addEmail(clue, clue.sums.map(sum => sum.currency + minor(sum.amount)), await digest(a.message.trim()), received);
       return added ? { accepted: true, evidence: true } : { accepted: false, reason: 'duplicate' };
     }
-    const receipt = (source === 'email' ? parseMail : parseReceipt)(a.message, received, sender);
+    let receipt = (source === 'email' ? parseMail : parseReceipt)(a.message, received, sender);
+    if (read) receipt = await read(a.message, received, source === 'email' ? bankOf(sender) : null, receipt, categories(await store.all()));
     if (receipt.status === 'ignored') return { accepted: false, reason: receipt.reason };
     const saved = await store.add(receipt, receipt.amount === null ? null : minor(receipt.amount), await digest(a.message.trim()), source, received, now(), quiet);
     if (saved.duplicate) return { accepted: false, reason: 'duplicate' };
