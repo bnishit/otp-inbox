@@ -1,6 +1,6 @@
 # Connect ChatGPT to the spending inbox
 
-**Status: tested with made-up payments and a stand-in for ChatGPT, not yet with a real ChatGPT account.** ChatGPT's support for signals is new and follows a draft specification. People have reported delays, and some signals that were never acted on, so also set up the daily check below.
+**Status: works with one real ChatGPT Pro account and its dot, over its first day.** A made-up payment brought its question in about 75 seconds, answers given in ChatGPT were saved, and ChatGPT renewed both its sign-in and its watch for new payments by itself. Other plans are untested. ChatGPT's support for signals is new and follows a draft specification. People have reported delays, and some signals that were never acted on, so also set up the daily check below.
 
 ChatGPT can look up your payments, tell you about new ones and ask what an unclear one was for. It uses the [spending inbox](spending.md), never the login-code inbox.
 
