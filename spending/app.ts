@@ -210,6 +210,16 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
     '/v1/correct': a => correct(a, 'dashboard'),
     // Bring in older messages, as far back as payments are kept. Old ones with no name are listed but not asked about.
     '/v1/import': a => ingest(a, retentionDays * DAY, true),
+    // Bring in what another ledger knows about merchants, with no payments. `told` marks what the owner said themselves; the rest counts as the agent's.
+    '/v1/learn': async a => {
+      if (!Array.isArray(a.merchants) || !a.merchants.length || a.merchants.length > 500) throw new Invalid('invalid_merchants');
+      const names = categories(await store.all());
+      return store.learn(a.merchants.map((m: any) => {
+        const name = words(m?.name ?? '', 80, 'name')!, category = words(m.category ?? '', 40, 'category')!;
+        if (m.told !== undefined && typeof m.told !== 'boolean') throw new Invalid('invalid_told');
+        return { name, category: names.find(known => known.toLowerCase() === category.toLowerCase()) || category, told: m.told === true };
+      }), 'ledger', now());
+    },
     '/v1/delete': async a => ({ deleted: await store.remove(String(a.id)) ? 1 : 0 }),
     '/v1/delete-all': async a => { if (a.confirm !== 'delete everything') throw new Invalid('confirmation_required'); return { deleted: await store.removeAll() }; },
     '/v1/export': async () => ({ exported_at: new Date(now()).toISOString(), categories_learned: await store.shops(), emails: await store.emails(), payments: (await store.all()).map(r => ({ ...shown(r), sources: r.sources })) }),
@@ -271,7 +281,7 @@ export function createSpending(store: SpendingStore, keys: Keys, page: string, r
     let data: any;
     try {
       const raw = await req.text();
-      if (raw.length > (path === '/v1/message' || path === '/v1/import' ? MAIL_LIMIT : LIMIT)) return reply({ error: 'too_large' }, 413);
+      if (raw.length > (path === '/v1/message' || path === '/v1/import' || path === '/v1/learn' ? MAIL_LIMIT : LIMIT)) return reply({ error: 'too_large' }, 413);
       data = JSON.parse(raw);
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error();
     } catch { return reply({ error: 'invalid_json' }, 400); }

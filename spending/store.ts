@@ -70,6 +70,23 @@ export async function createSpendingStore(url: string) {
     });
   }
 
+  // The same shop may be waiting more than once. One answer settles its category for all of them, and the owner's replaces what the agent chose.
+  async function settle(tx: any, name: string, to: { category: string; sorted: string | null; moved?: boolean }, by: string, now: number, except = '') {
+    const waiting = await tx`SELECT q.id, q.needs, q.status, r.id AS receipt_id, r.merchant FROM spending_receipts r LEFT JOIN spending_questions q ON q.receipt_id = r.id
+      WHERE r.id <> ${except} AND r.kind = 'spent' AND r.merchant IS NOT NULL AND ((q.status = 'open' AND r.category IS NULL) OR (r.sorted = 'agent' AND ${to.sorted === 'agent' ? 1 : 0} = 0))`;
+    let settled = 0;
+    for (const other of waiting) {
+      if (shop(other.merchant) !== name) continue;
+      settled++;
+      const rest = (other.needs || '').split(',').filter((need: string) => need && need !== 'category' && !(to.moved && need === 'merchant'));
+      await tx`UPDATE spending_receipts SET category = ${to.category}, kind = ${to.moved ? 'transfer' : 'spent'}, said = ${to.moved ? 'spent' : null}, sorted = ${to.sorted} WHERE id = ${other.receipt_id}`;
+      if (other.status !== 'open') continue;
+      await (rest.length ? tx`UPDATE spending_questions SET needs = ${rest.join(',')} WHERE id = ${other.id}`
+        : tx`UPDATE spending_questions SET status = 'answered', answered_at = ${iso(now)}, answered_by = ${by} WHERE id = ${other.id}`);
+    }
+    return settled;
+  }
+
   return {
     add: (receipt: Receipt, amount_minor: number | null, digest: string, source: Source, received: number, now: number, quiet = false) => inTurn(async () => {
       const [repeat] = await sql`SELECT id FROM spending_receipts WHERE (digest = ${digest} OR other_digest = ${digest})
@@ -160,20 +177,23 @@ export async function createSpendingStore(url: string) {
         const category = next.category || 'Not spending';
         await tx`INSERT INTO spending_shops (shop, category, updated_at, kind, sorted) VALUES (${name}, ${category}, ${iso(now)}, ${moved ? 'transfer' : null}, ${next.sorted})
           ON CONFLICT (shop) DO UPDATE SET category = excluded.category, updated_at = excluded.updated_at, kind = excluded.kind, sorted = excluded.sorted`;
-        // The same shop may be waiting more than once. One answer settles its category for all of them, and the owner's replaces what the agent chose.
-        const waiting = await tx`SELECT q.id, q.needs, q.status, r.id AS receipt_id, r.merchant FROM spending_receipts r LEFT JOIN spending_questions q ON q.receipt_id = r.id
-          WHERE r.id <> ${id} AND r.kind = 'spent' AND r.merchant IS NOT NULL AND ((q.status = 'open' AND r.category IS NULL) OR (r.sorted = 'agent' AND ${how.agent ? 1 : 0} = 0))`;
-        for (const other of waiting) {
-          if (shop(other.merchant) !== name) continue;
-          const rest = (other.needs || '').split(',').filter((need: string) => need && need !== 'category' && !(moved && need === 'merchant'));
-          await tx`UPDATE spending_receipts SET category = ${category}, kind = ${next.kind}, said = ${moved ? 'spent' : null}, sorted = ${next.sorted} WHERE id = ${other.receipt_id}`;
-          if (other.status !== 'open') continue;
-          await (rest.length ? tx`UPDATE spending_questions SET needs = ${rest.join(',')} WHERE id = ${other.id}`
-            : tx`UPDATE spending_questions SET status = 'answered', answered_at = ${iso(now)}, answered_by = ${by} WHERE id = ${other.id}`);
-        }
+        await settle(tx, name, { category, sorted: next.sorted, moved }, by, now, id);
       });
       return { receipt: next, still_needed: left };
     }),
+    // Merchants known from elsewhere, such as another ledger. A guess never replaces anything, and nothing replaces what the owner chose here.
+    learn: (list: { name: string; category: string; told: boolean }[], by: string, now: number) => inTurn(() => sql.begin(async tx => {
+      const result = { learned: 0, kept: 0, payments: 0 };
+      for (const entry of list) {
+        const name = shop(entry.name), sorted = entry.told ? null : 'agent';
+        const [old] = await tx`SELECT sorted FROM spending_shops WHERE shop = ${name}`;
+        if (!name || (old && (old.sorted !== 'agent' || !entry.told))) { result.kept++; continue; }
+        await tx`INSERT INTO spending_shops (shop, category, updated_at, kind, sorted) VALUES (${name}, ${entry.category}, ${iso(now)}, ${null}, ${sorted})
+          ON CONFLICT (shop) DO UPDATE SET category = excluded.category, updated_at = excluded.updated_at, kind = excluded.kind, sorted = excluded.sorted`;
+        result.learned++; result.payments += await settle(tx, name, { category: entry.category, sorted }, by, now);
+      }
+      return result;
+    })),
     addEmail: (clue: Clue, sums: string[], digest: string, received: number) => inTurn(async () =>
       (await sql`INSERT INTO spending_emails (digest, received_at, sender, subject, about, sums) VALUES (${digest}, ${iso(received)}, ${clue.sender}, ${clue.subject}, ${clue.about}, ${sums.join(' ')}) ON CONFLICT (digest) DO NOTHING RETURNING digest`).length > 0),
     emails: async (): Promise<Email[]> => (await sql`SELECT * FROM spending_emails ORDER BY received_at DESC`).map((r: any) => ({ sender: r.sender, subject: r.subject, about: r.about, received_at: r.received_at, sums: r.sums.split(' ') })),
