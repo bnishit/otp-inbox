@@ -22,8 +22,9 @@ ul{margin:0;padding-left:20px}li+li{margin-top:6px}
 .question{padding:16px 0;border-top:1px solid var(--line)}.question:first-of-type{border:0;padding-top:0}.question:last-child{padding-bottom:0}#more{margin-top:16px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.row input{flex:1;min-width:150px}.choice[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 table{width:100%;border-collapse:collapse}th{font-size:13px;font-weight:500;color:var(--muted);text-align:left}th,td{padding:9px 10px 9px 0;border-bottom:1px solid var(--line);vertical-align:middle}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.name{overflow-wrap:anywhere}tr:last-child td{border:0}td select{padding:4px 8px;min-height:34px;max-width:170px}td:last-child{padding-right:0;text-align:right}
+button.note{display:block;border:0;background:none;color:var(--muted);padding:2px 0;min-height:24px;text-align:left;overflow-wrap:anywhere}
 #login{max-width:420px;margin:12vh auto}#login input{width:100%;margin:12px 0}#say{min-height:24px}#say.bad{color:var(--bad)}
-@media(max-width:720px){.top{grid-template-columns:minmax(0,1fr)}.hide{display:none}.big{font-size:38px}h1{flex-basis:100%}thead{display:none}tbody tr{display:grid;grid-template-columns:auto 1fr auto;gap:4px 10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}tbody tr:last-child{border:0}tbody td{border:0;padding:0}td.name{grid-area:1/1/2/3;font-weight:500}td.n{grid-area:1/3}td.date{grid-area:2/1;color:var(--muted)}td.cat{grid-area:2/2}td.hide{display:none}.row input{flex-basis:100%}}
+@media(max-width:720px){.top{grid-template-columns:minmax(0,1fr)}.hide{display:none}.big{font-size:38px}h1{flex-basis:100%}thead{display:none}tbody tr{display:grid;grid-template-columns:auto 1fr auto;gap:4px 10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}tbody tr:last-child{border:0}tbody td{border:0;padding:0}td.name{grid-area:1/1/2/3;font-weight:500}td.n{grid-area:1/3}td.date{white-space:nowrap;grid-area:2/1;color:var(--muted)}td.cat{grid-area:2/2}td.hide{display:none}.row input{flex-basis:100%}}
 </style></head><body><main>
 <form id="login" class="card"><h1>Spending</h1><p class="muted">Enter your dashboard key. It is kept only until you close this tab.</p><label class="small" for="key">Dashboard key</label><input id="key" type="password" autocomplete="off" required><button class="main">Open</button></form>
 <div id="app" hidden>
@@ -35,6 +36,7 @@ table{width:100%;border-collapse:collapse}th{font-size:13px;font-weight:500;colo
 <p class="muted small" id="keep"></p><button id="wipe" class="quiet danger small">Delete everything</button>
 </div><p id="say" role="status"></p>
 </main><script>
+const MOVED='\u0000moved';
 const $=id=>document.getElementById(id);
 const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n;};
 let key=sessionStorage.getItem('spending-key')||'',month,view,showAll=false,by='categories';
@@ -44,7 +46,7 @@ const day=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-IN',{day:'numeric',
 const monthName=m=>new Date(m+'-01T00:00:00Z').toLocaleDateString('en-IN',{month:'long',year:'numeric',timeZone:'UTC'});
 const step=(m,by)=>{const [y,n]=m.split('-').map(Number);return new Date(Date.UTC(y,n-1+by,1)).toISOString().slice(0,7);};
 const thisMonth=()=>new Date(Date.now()+198e5).toISOString().slice(0,7);
-const errors={invalid_amount:'Enter the amount as digits, such as 450 or 450.50.',invalid_date:'Choose a date that is not in the future.',invalid_category:'Use a category of up to 40 characters.',invalid_label:'Use a name of up to 80 characters.',answer_required:'Choose or type an answer first.',storage_unavailable:'The spending store is not answering. Try again in a minute.'};
+const errors={invalid_amount:'Enter the amount as digits, such as 450 or 450.50.',invalid_date:'Choose a date that is not in the future.',invalid_category:'Use a category of up to 40 characters.',invalid_label:'Use a name of up to 80 characters.',invalid_note:'Use a note of up to 300 characters.',answer_required:'Choose something or write a note first.',storage_unavailable:'The spending store is not answering. Try again in a minute.'};
 async function call(path,data={}){
   let r;try{r=await fetch(path,{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(data)});}catch{throw Error('Could not reach the server. Check your connection and try again.');}
   const body=await r.json().catch(()=>({}));
@@ -60,6 +62,12 @@ async function load(message=''){
   questions();totals();categories();payments();
   $('keep').textContent=`Payments are deleted ${view.retention_days} days after they arrive. Export first if you want to keep them.`;say(message);
 }
+function hintFor(q){
+  const mail=q.evidence.emails[0],pay=q.evidence.payments.find(r=>r.why==='same amount');
+  if(mail)return `Same amount in an email from ${mail.from}, ${day(mail.date)}: ${mail.subject}`;
+  if(!pay)return '';const name=pay.label||pay.merchant;
+  return `Same amount ${pay.money==='in'?'came in':pay.money==='out'?'went out':'moved'} on ${day(pay.date)}${name?`, ${name}`:''}${pay.account?` · ${pay.account}`:''}`;
+}
 function questions(){
   $('ask').hidden=!view.questions.length;$('askTitle').textContent=view.questions.length===1?'1 payment needs your help':`${view.questions.length} payments need your help`;
   $('more').hidden=showAll||view.questions.length<=3;$('more').textContent=`Show ${view.questions.length-3} more`;
@@ -68,13 +76,17 @@ function questions(){
     const amount=p.amount?money(p.amount,p.currency):'An unclear amount',verb=p.kind==='received'?'received from':p.kind==='refund'?'refunded by':'paid to';
     const title=el('strong',{textContent:who?`${amount} ${verb} ${who}`:`${amount} ${p.kind==='received'?'received':p.kind==='refund'?'refunded':'spent'}`});
     const field=(name,label,type='text')=>{const i=el('input',{type,placeholder:label});i.setAttribute('aria-label',label);i.dataset.name=name;if(type==='date')i.max=new Date().toISOString().slice(0,10);if(name==='amount')i.inputMode='decimal';return i;};
-    const choices=q.suggested_categories.map(name=>{const b=el('button',{type:'button',className:'choice',textContent:name});b.setAttribute('aria-pressed','false');b.onclick=()=>{picked=picked===name?'':name;for(const c of choices)c.setAttribute('aria-pressed',String(c.textContent===picked));};return b;});
-    const fields=[needs('amount')&&field('amount',`Amount in ${p.currency||'INR'}`),needs('date')&&field('date','Date paid','date'),needs('category')&&field('category','Another category'),field('label',needs('merchant')?'Who was it?':'What was it for? (optional)')].filter(Boolean);
+    const kinds=p.money==='out'?{'Not spending':'transfer'}:p.money==='in'?{'Refund':'refund','Not income':'transfer'}:{};
+    const choices=[...q.suggested_categories,...Object.keys(kinds)].map(name=>{const b=el('button',{type:'button',className:'choice',textContent:name});b.setAttribute('aria-pressed','false');b.onclick=()=>{picked=picked===name?'':name;for(const c of choices)c.setAttribute('aria-pressed',String(c.textContent===picked));};return b;});
+    const fields=[needs('amount')&&field('amount',`Amount in ${p.currency||'INR'}`),needs('date')&&field('date','Date paid','date'),needs('merchant')&&field('label','Who was it?'),needs('category')&&field('category','Another category')].filter(Boolean);
     const form=el('form',{className:'question'},title,el('span',{className:'muted small',textContent:`  ${p.date_known?day(p.date):'date unclear'}${p.account?` · ${p.account}`:''}`}));
+    const hint=hintFor(q);if(hint)form.append(el('p',{className:'muted small',textContent:hint}));
     if(choices.length)form.append(el('div',{className:'row'},...choices));
+    const note=field('note','Or say what it was in your own words');note.maxLength=300;fields.push(note);
+
     form.append(el('div',{className:'row'},...fields,el('button',{className:'main',textContent:'Save'})));
     form.onsubmit=run(async()=>{
-      const data={question_id:q.question_id};for(const f of fields)if(f.value.trim())data[f.dataset.name]=f.value.trim();if(picked&&!data.category)data.category=picked;
+      const data={question_id:q.question_id};for(const f of fields)if(f.value.trim())data[f.dataset.name]=f.value.trim();if(kinds[picked])data.kind=kinds[picked];else if(picked&&!data.category)data.category=picked;
       const r=await call('/v1/answer',data);await load(!r.saved?'That was already answered somewhere else.':r.still_needed.length?`Saved. Still needed: ${r.still_needed.map(n=>n==='merchant'?'who it was':n).join(' and ')}.`:'Saved.');
     });
     return form;
@@ -108,16 +120,21 @@ function payments(){
   const box=$('payments');if(!view.payments.length)return box.replaceChildren(el('p',{className:'muted',textContent:'No payments this month. New ones appear here after your bank messages arrive.'}));
   const head=el('tr',{},...[['Date'],['Paid to'],['Category'],['Account','hide'],['Amount','n'],['']].map(([t,c=''])=>el('th',{textContent:t,className:c,scope:'col'})));
   const rows=view.payments.map(p=>{
-    const who=p.label||p.merchant||(p.kind==='transfer'?'Card bill payment':'Not known'),cell=el('td',{className:'cat'});
-    if(p.kind==='spent'||p.kind==='refund'){
+    const who=p.label||p.merchant||(p.kind==='transfer'?'Transfer':'Not known'),cell=el('td',{className:'cat'});
+    if(p.kind==='spent'||p.kind==='refund'||(p.kind==='transfer'&&p.money==='out')){
       const pick=el('select');pick.setAttribute('aria-label',`Category for ${who}`);
-      pick.append(...(p.category?[]:[el('option',{value:'',textContent:'Choose'})]),...view.categories.map(c=>el('option',{value:c,textContent:c})));pick.value=p.category||'';
-      pick.onchange=run(async()=>{try{await call('/v1/correct',{id:p.id,category:pick.value});}catch(e){pick.value=p.category||'';throw e;}await load('Saved.');});cell.append(pick);
+      pick.append(...(p.category?[]:[el('option',{value:'',textContent:'Choose'})]),...view.categories.map(c=>el('option',{value:c,textContent:c})),...(p.money==='out'?[el('option',{value:MOVED,textContent:'Not spending'})]:[]));const was=p.kind==='transfer'?MOVED:p.category||'';pick.value=was;
+      pick.onchange=run(async()=>{try{await call('/v1/correct',{id:p.id,...(pick.value===MOVED?{kind:'transfer'}:p.kind==='transfer'?{kind:'spent',category:pick.value}:{category:pick.value})});}catch(e){pick.value=was;throw e;}await load('Saved.');});cell.append(pick);if(p.sorted_by_agent)cell.append(el('span',{className:'muted small',textContent:' by your agent'}));
     }else cell.append(el('span',{className:'muted',textContent:p.kind==='transfer'?'Not counted':'Money in'}));
+    const name=el('td',{className:'name'},p.label&&p.merchant?`${p.label} (${p.merchant})`:who),write=el('button',{className:'note small',textContent:p.note||'Add note'});write.setAttribute('aria-label',`${p.note?'Edit':'Add'} note for ${who}`);
+    write.onclick=()=>{
+      const box=el('input',{value:p.note||'',maxLength:300,placeholder:'In your own words'}),form=el('form',{className:'row'},box,el('button',{className:'main',textContent:'Save'}));box.setAttribute('aria-label',`Note for ${who}`);
+      form.onsubmit=run(async()=>{await call('/v1/correct',{id:p.id,note:box.value.trim()});await load('Saved.');});write.replaceWith(form);box.focus();
+    };name.append(write);
     const drop=el('button',{className:'quiet small',textContent:'Delete'});drop.setAttribute('aria-label',`Delete payment to ${who}`);let sure=false;
     drop.onclick=run(async()=>{if(!sure){sure=true;drop.textContent='Confirm';drop.classList.add('danger');setTimeout(()=>{sure=false;drop.textContent='Delete';drop.classList.remove('danger');},4000);return;}await call('/v1/delete',{id:p.id});await load('Deleted.');});
     const sign=p.kind==='refund'||p.kind==='received'?'+':'';
-    return el('tr',{},el('td',{className:'date',textContent:day(p.date)}),el('td',{className:'name',textContent:p.label&&p.merchant?`${p.label} (${p.merchant})`:who}),cell,el('td',{className:'hide muted',textContent:p.account}),el('td',{className:'n',textContent:p.amount?sign+money(p.amount,p.currency):'Unclear'}),el('td',{},drop));
+    return el('tr',{},el('td',{className:'date',textContent:day(p.date)}),name,cell,el('td',{className:'hide muted',textContent:p.account}),el('td',{className:'n',textContent:p.amount?sign+money(p.amount,p.currency):'Unclear'}),el('td',{},drop));
   });
   box.replaceChildren(el('table',{},el('thead',{},head),el('tbody',{},...rows)));
 }
