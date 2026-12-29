@@ -88,6 +88,8 @@ This keeps payments in `.local/spending.sqlite`. When hosted, set `SPENDING_DATA
 
 `POST /v1/message` with the capture key takes `message`, `received_at` (ISO time) and `source` (`sms` or `email`). Messages more than seven days old are refused. To bring in history, send older messages the same way to `/v1/import` with the dashboard key, as far back as payments are kept. Imported payments that name nobody are listed but not asked about. For an email, put the subject on the first line of `message` and the address in `sender`.
 
+To bring in what another ledger knows about merchants, send `/v1/learn` with the dashboard key: `{"merchants": [{"name": "Example Cafe", "category": "Food", "told": true}]}`, up to 500 at a time. `told` marks a category you gave yourself, and it replaces one the agent chose. The rest count as the agent's choices and only fill gaps. Nothing replaces a category you chose here, and no payments are added.
+
 ## Send new bank texts from a phone
 
 The phone keeps using the login-code address. Set two variables on the **login-code server** and redeploy it:

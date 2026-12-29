@@ -264,6 +264,23 @@ for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['po
     await f.send('Rs.10 spent on Card XX1111 at SWIGGY.'); expect((await f.post('/v1/delete-all', { confirm: 'delete everything' })).body.deleted).toBe(1);
     await f.store.close();
   });
+  check('merchants learned from another ledger never replace what the owner chose', async () => {
+    const f = await fixture(); for (const [sum, name] of [[1, 'ALPHA WORKS'], [2, 'BETA GOODS'], [3, 'GAMMA LTD'], [4, 'DELTA CO']]) await f.send(`Rs.${sum} spent on Card XX1111 at ${name}.`);
+    const id = async (name: string) => (await f.tool('spending_questions')).questions.find((q: any) => q.payment.merchant === name).question_id;
+    await f.tool('spending_answer', { question_id: await id('ALPHA WORKS'), category: 'Office' });
+    await f.tool('spending_answer', { question_id: await id('BETA GOODS'), category: 'Shopping', worked_out: true });
+    await f.tool('spending_answer', { question_id: await id('GAMMA LTD'), category: 'Bills', worked_out: true });
+    const merchants = [{ name: 'Alpha Works', category: 'Food', told: true }, { name: 'Beta Goods', category: 'groceries', told: true }, { name: 'Gamma Ltd', category: 'Other' }, { name: 'Delta Co', category: 'Travel' }, { name: 'Epsilon', category: 'Fuel' }];
+    expect((await f.post('/v1/learn', { merchants })).body).toEqual({ learned: 3, kept: 2, payments: 2 });
+    expect((await f.post('/v1/learn', { merchants })).body).toEqual({ learned: 0, kept: 5, payments: 0 });
+    const seen = async () => Object.fromEntries((await f.tool('spending_list')).payments.map((p: any) => [p.merchant, [p.category, p.sorted_by_agent]]));
+    expect(await seen()).toEqual({ 'ALPHA WORKS': ['Office', false], 'BETA GOODS': ['Groceries', false], 'GAMMA LTD': ['Bills', true], 'DELTA CO': ['Travel', true] });
+    expect((await f.tool('spending_questions')).questions).toHaveLength(0);
+    await f.send('Rs.5 spent on Card XX1111 at EPSILON.'); expect((await seen()).EPSILON).toEqual(['Fuel', true]);
+    expect((await f.post('/v1/learn', { merchants: [{ name: 'X' }] })).body.error).toBe('invalid_category');
+    expect((await f.post('/v1/learn', { merchants }, chatgpt)).status).toBe(401);
+    await f.store.close();
+  });
 }
 test.skipIf(!postgres)('postgres: payments and open questions survive a restart', async () => {
   let store = await createSpendingStore(postgres!); await store.removeAll();
