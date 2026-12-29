@@ -28,6 +28,10 @@ test('the model fills gaps but cannot change or drop what the rules read', async
   const text = 'Rs.386.50 spent on Card XX1111 at MADE UP BAKERS.';
   expect(await sms(text, { kind: 'transfer', amount: '1', merchant: 'Card', category: 'Food' })).toMatchObject({ kind: 'spent', amount: '386.50', merchant: 'MADE UP BAKERS', category: 'Food', sorted: 'agent', status: 'read' });
   expect(await sms(text, { outcome: 'not_a_payment' })).toEqual(parseReceipt(text, NOW));
+  // With no amount, the rules only suspected a payment.
+  const advert = 'Offers\nSpend Rs.5,000 on your card and get Rs.500 cashback.', suspected = parseMail(advert, NOW, 'Kotak');
+  expect(suspected).toMatchObject({ status: 'unsure', amount: null });
+  expect(await model({ outcome: 'not_a_payment' })(advert, NOW, 'Kotak', suspected, NAMES)).toEqual({ status: 'ignored', reason: 'not_a_receipt' });
 });
 test('login codes, clear payments and personal texts are never sent', async () => {
   const seen: string[] = [];
@@ -37,7 +41,9 @@ test('login codes, clear payments and personal texts are never sent', async () =
   expect(seen).toEqual([]);
 });
 test('a slow or failing model leaves the rules in charge', async () => {
-  expect(await sms(ODD, null)).toEqual(parseReceipt(ODD, NOW));
+  const seen: string[] = [];
+  expect(await sms(ODD, null, seen)).toEqual(parseReceipt(ODD, NOW));
+  expect(seen).toHaveLength(2);
 });
 test('only sums that moved count as amounts', () => {
   expect(amounts('Rs.1,249.00 paid, INR420, ₹5 and Rs.500/- on 14-12-26. Bal Rs.12,540.00 Ref 100000000002 card XX1111 Rs.1.5 lakh').map(a => a.amount)).toEqual(['1249.00', '420.00', '5.00', '500.00']);

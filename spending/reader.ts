@@ -7,7 +7,7 @@ import {amounts, bankOf, india} from './receipts';
 import type {Ignored, Method, Need, Receipt} from './receipts';
 
 const KINDS = ['spent', 'received', 'refund', 'transfer'], METHODS: Method[] = ['credit card', 'debit card', 'card', 'UPI', 'bank transfer', 'autopay', 'wallet', 'cash machine', 'bank account'];
-const DAY = 86_400_000, WAIT = 6_000;
+const DAY = 86_400_000, WAIT = 4_000;
 // A text from a friend can mention money too. Only one with a bank's own marks is sent: a masked account, a long reference or a balance.
 const MARKS = /\b(?:a\/?c|acct|account|card)\b[^\n]{0,20}?\d{3,4}(?!\d)|\b(?:ref|utr|rrn|txn|upi)\b[^\n]{0,12}?\d{6,}|\b(?:avl|avbl|available)\b[^\n]{0,8}\b(?:bal|balance|lmt|limit)\b/i;
 
@@ -37,22 +37,27 @@ export function createReader({ key, openrouterKey = '', network = fetch, now = D
     if (today !== day) { day = today; used = 0; }
     if (used >= maxPerDay) return rules;
     used++;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const data = await Promise.race([
-        provider.request('responses', { model, store: false, reasoning: { effort: 'none' }, max_output_tokens: 400, input: [{ role: 'developer', content: instructions(categories) }, { role: 'user', content: `Arrived ${india(received)}.\n${text}` }],
-          text: { format: { type: 'json_schema', name: 'bank_message', strict: true, schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false } } } }),
-        new Promise<never>((_, fail) => { timer = setTimeout(() => fail(Error('slow')), wait); }),
-      ]);
-      const said = data.status === 'completed' && data.output?.flatMap((item: any) => item.type === 'message' ? item.content : []).find((item: any) => item.type === 'output_text')?.text;
-      return merge(JSON.parse(said), text, received, bank, rules, categories);
-    } catch { console.error('ai_reading_failed'); return rules; } finally { clearTimeout(timer); }
+    // Two short tries: the login-code server waits nine seconds for an answer.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const data = await Promise.race([
+          provider.request('responses', { model, store: false, reasoning: { effort: 'none' }, max_output_tokens: 400, input: [{ role: 'developer', content: instructions(categories) }, { role: 'user', content: `Arrived ${india(received)}.\n${text}` }],
+            text: { format: { type: 'json_schema', name: 'bank_message', strict: true, schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false } } } }),
+          new Promise<never>((_, fail) => { timer = setTimeout(() => fail(Error('slow')), wait); }),
+        ]);
+        const said = data.status === 'completed' && data.output?.flatMap((item: any) => item.type === 'message' ? item.content : []).find((item: any) => item.type === 'output_text')?.text;
+        return merge(JSON.parse(said), text, received, bank, rules, categories);
+      } catch {} finally { clearTimeout(timer); }
+    }
+    console.error('ai_reading_failed');
+    return rules;
   };
 }
 
 function merge(ai: any, text: string, received: number, bank: string | null, rules: Receipt | Ignored, categories: string[]): Receipt | Ignored {
-  // What the rules did read stays: the model fills gaps, and never drops a payment they found.
-  if (ai?.outcome !== 'completed') return rules;
+  // What the rules did read stays: the model fills gaps, and never drops a payment whose amount they found. Without one, it was often an offer.
+  if (ai?.outcome !== 'completed') return rules.status === 'ignored' || rules.amount || !['not_completed', 'not_a_payment'].includes(ai?.outcome) ? rules : { status: 'ignored', reason: ai.outcome === 'not_completed' ? 'not_completed' : 'not_a_receipt' };
   const literal = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
   const read = rules.status === 'ignored' ? null : rules;
   const kind = read?.kind ?? (KINDS.includes(ai.kind) ? ai.kind as Receipt['kind'] : null);

@@ -71,9 +71,9 @@ Examples in `spending/receipt-examples.json` and `spending/mail-examples.json` a
 Optional. Set `SPENDING_AI_OPENAI_KEY` on the spending server, and a bank message the rules can't fully read goes whole to OpenAI, which works out what it says. Clear ones are read by the rules alone. `SPENDING_AI_OPENROUTER_KEY` is a fallback, used only when OpenAI credit runs out.
 
 - The model can only point at the message. An amount, name or account that is not in the text is thrown away, and so is a balance or limit.
-- It fills gaps. It can't change what the rules read or remove a payment they found. A category it chooses is marked as the agent's, and yours replaces it.
+- It fills gaps. It can't change what the rules read or remove a payment whose amount they found. A category it chooses is marked as the agent's, and yours replaces it.
 - Never sent: anything carrying a login code, and texts without a bank's marks, such as a masked account, a long reference or a balance. A friend's text about money that quotes an account number could still be sent.
-- If it is slow or down, the rules decide. It handles at most 300 messages a day.
+- If it is slow or down, it is tried twice, then the rules decide. It handles at most 300 messages a day.
 
 `bun run spending/check-reader.ts` tries the real model on made-up messages.
 
