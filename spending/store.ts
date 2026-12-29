@@ -55,9 +55,9 @@ export async function createSpendingStore(url: string) {
         const near = await sql`SELECT r.*, q.status FROM spending_receipts r LEFT JOIN spending_questions q ON q.receipt_id = r.id WHERE r.kind = 'spent' AND r.sources <> 'sms' AND r.bank = ${receipt.bank}
           AND r.method = ${PAIRS[receipt.method]} AND r.amount_minor = ${amount_minor} AND r.currency = ${receipt.currency}
           AND r.received_at >= ${iso(received - PAIR)} AND r.received_at <= ${iso(received + PAIR)} ORDER BY r.received_at`;
-        // A transfer is only half of a debit that names nobody. Two known accounts must be the same one.
+        // A transfer is half of a debit that names nobody, or the same person. Two known accounts must be the same one.
         const card = /autopay|card/.test(receipt.method);
-        const other = near.find((r: any) => (card || !(receipt.method === 'bank account' ? receipt.merchant : r.merchant)) && (!r.last4 || !receipt.last4 || r.last4 === receipt.last4));
+        const other = near.find((r: any) => (card || !(receipt.method === 'bank account' ? receipt.merchant : r.merchant) || shop(r.merchant || '') === shop(receipt.merchant || '')) && (!r.last4 || !receipt.last4 || r.last4 === receipt.last4));
         // Keep the one that names someone, unless the owner has already explained the other.
         if (other && (other.merchant || other.label || other.status === 'answered' || !receipt.merchant)) return { id: other.id as string, duplicate: true, asked: false };
         replaced = other?.id ?? null;
