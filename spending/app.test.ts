@@ -126,6 +126,24 @@ for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['po
     expect(s.currencies[0].spent).toBe('500.00'); expect(s.open_questions).toBe(1);
     await f.store.close();
   });
+  check('two emails about one payment count once, and separate payments stay separate', async () => {
+    const f = await fixture(), MIN = 60_000;
+    const mail = async (from: string, text: string, minutes: number) => (await f.post('/v1/message', { source: 'email', sender: from, message: 'Alert\n' + text, received_at: new Date(NOON - 60 * MIN + minutes * MIN).toISOString() }, ingest)).body;
+    const icici = 'a@icici.bank.in', idfc = 'a@idfcfirstbank.com';
+    const card = (n: number, last4 = 1007) => `Your ICICI Bank Credit Card XX${last4} has been used for a transaction of INR ${n}.00 on Dec 22, 2026 at 10:11:12. Info: EXAMPLE SHOP.`;
+    const auto = (n: number) => `We have successfully processed your payment of INR ${n}.00 towards EXAMPLE, through your ICICI Bank Credit Card 1007.`;
+    const debit = (n: number, time = '10:11') => `Your A/C XX4321 has been debited by INR ${n}.00 on 22/12/26 ${time}. New balance is INR 5.00.`, sent = (n: number) => `Your beneficiary TEST PERSON has received INR ${n}.00 on 22/12/26 via NEFT.`;
+    expect((await mail(icici, card(100), 0)).accepted).toBe(true); expect((await mail(icici, auto(100), 5)).reason).toBe('duplicate');
+    expect((await mail(icici, auto(200), 0)).accepted).toBe(true); expect((await mail(icici, card(200), 5)).reason).toBe('duplicate');
+    // The transfer names the person, so it replaces the nameless debit, and a second look at that debit adds nothing.
+    expect((await mail(idfc, debit(300), 0)).accepted).toBe(true); expect((await mail(idfc, sent(300), 5)).accepted).toBe(true); expect((await mail(idfc, debit(300), 0)).reason).toBe('duplicate');
+    let list = (await f.tool('spending_list')).payments;
+    expect(list).toHaveLength(3); expect(list.find((p: any) => p.amount === '300.00').merchant).toBe('TEST PERSON');
+    // Another card, a later time, or two alike.
+    for (const [from, text, at] of [[icici, card(100, 2002), 0], [icici, auto(100), 40], [idfc, debit(400), 0], [idfc, debit(400, '10:12'), 1]] as const) expect((await mail(from, text, at)).accepted, text).toBe(true);
+    expect((await f.tool('spending_list')).total).toBe(7);
+    await f.store.close();
+  });
   check('an imported payment is asked about only when it names someone', async () => {
     const f = await fixture(), received_at = new Date(NOON - 30 * DAY).toISOString();
     for (const message of ['Rs.450 debited from a/c XX1234. Avl Bal Rs.900', 'Sent Rs.650 from a/c XX1234 to RAMESH KUMAR.']) expect((await f.post('/v1/import', { message, received_at })).body.accepted).toBe(true);

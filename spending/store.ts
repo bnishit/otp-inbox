@@ -14,6 +14,8 @@ export const shop = (name: string) => name.normalize('NFKC').toLowerCase().repla
 const question = (r: any): Question => ({ ...row(r), question_id: r.question_id, needs: r.needs.split(','), asked_at: r.asked_at });
 // A phone retries a text within minutes; a mailbox check can return the same email days later.
 const REPEAT = { sms: 10 * 60_000, email: 7 * 24 * 3_600_000 }, OTHER_CHANNEL = 24 * 3_600_000;
+// Two emails about one payment: an autopay and its card charge, or a debit and the transfer that made it.
+const PAIRS: Record<string, string> = { autopay: 'credit card', 'credit card': 'autopay', 'bank account': 'bank transfer', 'bank transfer': 'bank account' }, PAIR = 15 * 60_000;
 
 // Postgres when hosted; `sqlite://:memory:` for tests and the demo. The SQL is the same for both.
 // Message text is never stored, only a hash used to notice a repeat.
@@ -48,6 +50,18 @@ export async function createSpendingStore(url: string) {
           AND received_at >= ${iso(received - OTHER_CHANNEL)} AND received_at <= ${iso(received + OTHER_CHANNEL)} ORDER BY received_at LIMIT 1`;
         if (same) { await sql`UPDATE spending_receipts SET sources = 'sms+email', other_digest = ${digest} WHERE id = ${same.id}`; return { id: same.id as string, duplicate: true, asked: false }; }
       }
+      let replaced: string | null = null;
+      if (source === 'email' && receipt.kind === 'spent' && amount_minor !== null && receipt.bank && PAIRS[receipt.method]) {
+        const near = await sql`SELECT r.*, q.status FROM spending_receipts r LEFT JOIN spending_questions q ON q.receipt_id = r.id WHERE r.kind = 'spent' AND r.sources <> 'sms' AND r.bank = ${receipt.bank}
+          AND r.method = ${PAIRS[receipt.method]} AND r.amount_minor = ${amount_minor} AND r.currency = ${receipt.currency}
+          AND r.received_at >= ${iso(received - PAIR)} AND r.received_at <= ${iso(received + PAIR)} ORDER BY r.received_at`;
+        // A transfer is only half of a debit that names nobody. Two known accounts must be the same one.
+        const card = /autopay|card/.test(receipt.method);
+        const other = near.find((r: any) => (card || !(receipt.method === 'bank account' ? receipt.merchant : r.merchant)) && (!r.last4 || !receipt.last4 || r.last4 === receipt.last4));
+        // Keep the one that names someone, unless the owner has already explained the other.
+        if (other && (other.merchant || other.label || other.status === 'answered' || !receipt.merchant)) return { id: other.id as string, duplicate: true, asked: false };
+        replaced = other?.id ?? null;
+      }
       let { category } = receipt, needs = receipt.needs;
       if (receipt.merchant && receipt.kind === 'spent') {
         // The owner's own choice wins over the built-in suggestion.
@@ -67,6 +81,7 @@ export async function createSpendingStore(url: string) {
       if (quiet && !receipt.merchant) needs = [];
       const id = crypto.randomUUID();
       await sql.begin(async tx => {
+        if (replaced) await tx`DELETE FROM spending_receipts WHERE id = ${replaced}`;
         await tx`INSERT INTO spending_receipts (id, digest, received_at, kind, amount_minor, currency, merchant, label, date, last4, category, bank, method, sources)
           VALUES (${id}, ${digest}, ${iso(received)}, ${kind}, ${amount_minor}, ${receipt.currency}, ${receipt.merchant}, ${null}, ${receipt.date}, ${receipt.last4}, ${category}, ${receipt.bank}, ${receipt.method}, ${source})`;
         if (needs.length) await tx`INSERT INTO spending_questions (id, receipt_id, needs, status, asked_at) VALUES (${crypto.randomUUID()}, ${id}, ${needs.join(',')}, 'open', ${iso(now)})`;
