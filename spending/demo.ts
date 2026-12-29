@@ -19,6 +19,9 @@ for (const start of [before, first]) for (const [index, [day, message]] of texts
   if (clock > actual) continue;
   await app(new Request('http://demo/v1/message', { method: 'POST', headers: { authorization: 'Bearer ' + keys.ingest }, body: JSON.stringify({ message, received_at: new Date(clock).toISOString() }) }));
 }
+// A shop email with the same amount as a nameless payment, to show how evidence looks.
+const mailed = Math.min(actual, first + 14 * DAY);
+await app(new Request('http://demo/v1/import', { method: 'POST', headers: { authorization: 'Bearer ' + keys.owner }, body: JSON.stringify({ source: 'email', sender: 'Example Store <orders@store.example>', message: 'Your order is confirmed\nOrder total Rs. 450.00', received_at: new Date(mailed).toISOString() }) }));
 clock = actual; setInterval(() => { clock = Date.now(); }, 1000).unref();
 const server = Bun.serve({ hostname: '127.0.0.1', port: Number(Bun.env.PORT || 8788), fetch: app });
 console.log(`Made-up spending at http://127.0.0.1:${server.port}\nDashboard key for this run: ${keys.owner}\nAgent key for this run: ${keys.agents.demo}`);

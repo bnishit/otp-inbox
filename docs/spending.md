@@ -2,7 +2,7 @@
 
 **Status: new.** It runs on one private server and has been tried with ChatGPT. Reading is tested on made-up messages; expect some bank wordings to need a new rule.
 
-It turns bank messages into a list of payments, shows them on a dashboard, and lets an agent ask you about the ones it can't sort.
+It turns bank messages into a list of payments and shows them on a dashboard. An agent sorts them, and asks you only about the ones it can't work out.
 
 ## Try it with made-up payments
 
@@ -19,12 +19,12 @@ It is a second service with its own address, database tables and keys. It never 
 | Key | Can do |
 | --- | --- |
 | Capture | Add a bank message. Cannot read anything |
-| Agent, one for each | Use the four tools below. Cannot export or delete |
+| Agent, one for each | Use the five tools below. Cannot export or delete |
 | Dashboard | See, correct, export and delete payments |
 
-A message carrying a login or payment code is refused. Message text is never stored: only the amount, merchant, date, last four digits, category, your label, and a hash used to notice repeats. Payments are deleted 90 days after they arrive; change `SPENDING_RETENTION_DAYS` to keep them for longer or shorter.
+A message carrying a login or payment code is refused. Message text is never stored: only the amount, merchant, date, last four digits, category, your label and note, and a hash used to notice repeats. For an order or refund email it keeps the sender, subject and amounts. Payments are deleted 90 days after they arrive; change `SPENDING_RETENTION_DAYS` to keep them for longer or shorter.
 
-**What an agent's provider sees.** Reading messages uses fixed rules, with no AI. But when an agent such as ChatGPT answers a question about spending, its provider receives the amounts, merchants, dates, categories, labels and account names (bank, type and last four digits) the agent looked up.
+**What an agent's provider sees.** Reading messages uses fixed rules, with no AI. But when an agent such as ChatGPT answers a question about spending, its provider receives the amounts, merchants, dates, categories, labels, notes, account names (bank, type and last four digits) and matching email subjects the agent looked up.
 
 ## Agent tools
 
@@ -34,10 +34,20 @@ Remote MCP at `/mcp`, as authenticated JSON POST like the [login-code tools](api
 | --- | --- |
 | `spending_summary` | One month's totals by category, account, payment method and merchant, the month before up to the same day, and tips |
 | `spending_list` | Payments, filtered by day, category, merchant, account or method, or only what arrived since the last check |
-| `spending_questions` | Payments waiting for your explanation |
-| `spending_answer` | Saves your answer to one waiting question. The only tool that changes anything |
+| `spending_questions` | Payments not explained yet, each with evidence |
+| `spending_answer` | Explains one of them, from your words or from what the agent worked out |
+| `spending_correct` | Changes a saved category, name, note or kind when you say it is wrong |
 
-An answer fills a gap; it can't overwrite an amount or date the bank stated. The first answer closes the question on the dashboard and for every agent. A category you give for a merchant is used for its other waiting payments and its next ones. It is remembered after the payments themselves are deleted; **Delete everything** forgets it. You can correct any category on the dashboard.
+### How a payment gets explained
+
+1. **Fixed rules** read the bank message. If the bank's text and email both arrive, each fills in what the other leaves out. A new unclear payment waits a minute before the agent hears of it, so both can arrive.
+2. **What you taught it** comes next: a merchant you have sorted before needs no question.
+3. **The agent works it out** from the merchant name and the evidence: other payments of the same amount or to the same name, and shop emails naming the same amount within 14 days. It saves a category marked as its own choice, shown as “by your agent” on the dashboard. It can't decide that money was not spending, or fill in an amount.
+4. **It asks you**, only if that is not enough. Answer in your own words, such as “refund for the laptop we cancelled”. A note alone is enough; you never have to pick a category.
+
+`transfer` means not spending or income. You can't turn money that went out into a refund, because that would reduce your spending twice: say it was not spending, or keep it and add a note.
+
+An answer fills a gap; it can't overwrite an amount or date the bank stated. The first answer closes the question on the dashboard and for every agent. A category you give for a merchant is used for its other waiting payments and its next ones, unless you say it was only for that payment, and it replaces what the agent chose. “Not spending” is remembered only if you say it always applies. It is remembered after the payments themselves are deleted; **Delete everything** forgets it. You can correct any category on the dashboard.
 
 ChatGPT needs a sign-in instead of a key, and can be told when a payment arrives. See [Connect ChatGPT](chatgpt-spending.md).
 
@@ -79,6 +89,6 @@ The phone keeps using the login-code address. Set two variables on the **login-c
 
 The login-code server then passes on texts that mention an amount and a payment word and hold no login code. A text that is neither a payment nor looks like a login code is dropped there, before the login-code inbox and its AI check. A text that may hold a code is always checked for one first. With AI checking off, a bank text that mentions an OTP and also a stray word in capitals can be mistaken for a login code and not passed on. If the spending inbox is down, it tries twice, then logs `payment_relay_failed` without the message; that payment is lost.
 
-With `SPENDING_MAIL`, matching emails from the last day are passed on in full, each time Gmail reports new mail. Failures are tried again at the next one. Keep the search to your bank's alert addresses. The spending inbox stores only the payment details, never the email.
+With `SPENDING_MAIL`, matching emails from the last day are passed on in full, each time Gmail reports new mail. Failures are tried again at the next one. Name your bank's alert addresses. To add evidence, also include order and refund emails, for example `{from:(alerts@bank.example) category:purchases subject:(refund OR refunded OR "order confirmed" OR invoice)}`. In Gmail, braces mean “any of these”. An email from a sender that is not a bank never becomes a payment. One that carries a login code is refused.
 
 The [login-code Shortcut](iphone.md) drops bank texts on the phone, so its filter has to be wider. Run `python3 scripts/make_shortcut.py --payments`, then either sign and import the new file, or copy its **Match Text** pattern into your existing `OTP Inbox` shortcut, which keeps your automation. Or use `(?s).+` as the pattern to send every text whole and let the server sort them. This has not been tested on a phone yet.

@@ -11,8 +11,8 @@ const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)), sha = as
 const postgres = Bun.env.OTP_TEST_DATABASE_URL;
 
 for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['postgres', postgres]] : [])]) {
-  const fixture = async () => {
-    if (url === postgres) { const sql = new SQL(url); await sql`DROP TABLE IF EXISTS spending_questions, spending_receipts, spending_shops, spending_tokens, spending_subscriptions, spending_signals`; await sql.close(); }
+  const fixture = async (wait = 0) => {
+    if (url === postgres) { const sql = new SQL(url); await sql`DROP TABLE IF EXISTS spending_questions, spending_receipts, spending_shops, spending_emails, spending_tokens, spending_subscriptions, spending_signals`; await sql.close(); }
     let clock = NOON, status = 200, echo = true;
     const sent: { url: string; headers: any; body: any; raw: string; redirect: any }[] = [];
     const send = (async (to: string, init: any) => {
@@ -21,7 +21,7 @@ for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['po
       sent.push({ url: to, headers: init.headers, body, raw: init.body, redirect: init.redirect });
       return new Response(null, { status });
     }) as unknown as typeof fetch;
-    const chatgpt = await connectChatGPT(url, BASE, owner, { now: () => clock, send }), store = await createSpendingStore(url);
+    const chatgpt = await connectChatGPT(url, BASE, owner, { now: () => clock, wait, send }), store = await createSpendingStore(url);
     const app = createSpending(store, { ingest, owner, agents: { other: key } }, '<script>1</script>', 90, () => clock, chatgpt);
     const post = async (path: string, data: unknown, token = owner) => { const r = await app(new Request(BASE + path, { method: 'POST', headers: { authorization: 'Bearer ' + token }, body: JSON.stringify(data) })); return { status: r.status, headers: r.headers, body: await r.json() as any }; };
     const form = (path: string, data: Record<string, string>) => app(new Request(BASE + path, { method: 'POST', body: new URLSearchParams(data) }));
@@ -97,6 +97,16 @@ for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['po
     expect(f.sent).toHaveLength(2);
     expect((await f.rpc(t, 'events/unsubscribe', { name: 'payment.added', arguments: {}, delivery: { mode: 'webhook', url: HOOK } })).result).toBeDefined();
     await f.pay('Rs.20 spent on Card XX1111 at SWIGGY.'); await f.chatgpt.run(); expect(f.sent).toHaveLength(2);
+    await f.close();
+  });
+  check('an unclear payment waits a minute, so its other message can answer the question first', async () => {
+    const f = await fixture(60_000), { access_token: t } = await f.signIn(); await f.watch(t);
+    await f.post('/v1/message', { source: 'email', sender: 'a@idfcfirstbank.com', message: 'Debit Alert\nYour A/C XX4321 has been debited by INR 386.00 on 22/12/26 11:00. New balance is INR 5.00.', received_at: new Date(NOON).toISOString() }, ingest);
+    await f.pay('Sent Rs.70.00 from a/c XX1234 to RAMESH KUMAR.'); await f.chatgpt.run(); expect(f.sent).toHaveLength(0);
+    f.at(NOON + 20_000); await f.pay('Sent Rs.386.00 from IDFC Bank A/C XX4321 to swiggy@okbank on 22-12-26.');
+    f.at(NOON + 61_000); await f.chatgpt.run();
+    expect(f.sent.map(s => [s.body.data.payment.merchant, !!s.body.data.question]).sort()).toEqual([['RAMESH KUMAR', true], ['swiggy@okbank', false]]);
+    expect(f.sent.find(s => s.body.data.question)!.body.data.question).toMatchObject({ evidence: { payments: [], emails: [] } });
     await f.close();
   });
   check('it can stay quiet about payments that are already clear', async () => {

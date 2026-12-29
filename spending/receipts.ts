@@ -161,6 +161,28 @@ const MAILS: [Receipt['kind'], Method, string][] = [
 ];
 const DELIVERS_CODE = new RegExp(`${CODE.source}[^.]{0,40}\\b\\d{4,8}\\b|\\b\\d{4,8}\\b[^.]{0,40}${CODE.source}`, 'i');
 
+// An email from a shop, not a bank: an order, bill, booking or refund. It adds no payment; it explains one of the same amount.
+export type Clue = { sender: string; subject: string; about: 'refund' | 'order'; sums: { amount: string; currency: string }[] };
+const REFUND = /\b(?:refund(?:s|ed)?|revers(?:ed|al)|cancell?(?:ed|ation)|returned)\b/i, ORDER = /\b(?:orders?|ordered|invoice|receipt|bill|booking|booked|tickets?|trip|ride|purchased?|payment|paid|subscription|renew(?:ed|al)|statement of charges)\b/i;
+const CHARGED = /\b(?:order (?:total|id|no|number)|(?:amount|total) paid|grand total|total amount|invoice (?:no|number|value)|amount charged)\b/i;
+/** True for a sender that is a shop or service. Anything that may be a bank is read as a bank. */
+export const fromShop = (sender: string) => /@/.test(sender) && !bankOf(sender) && !/@[^\s>]*(?:bank|card)/i.test(sender);
+export function parseClue(message: string, sender: string): Clue | null {
+  const lines = withoutUrls(message.normalize('NFKC')).replace(/\r\n?/g, '\n').trim().split('\n');
+  const clean = (text: string) => text.replace(/[\p{C}\s]+/gu, ' ').trim(), subject = clean(lines[0]), flat = clean(lines.slice(1).join(' '));
+  // A login code must never be kept, in the subject or anywhere else.
+  if (CODE.test(subject) || DELIVERS_CODE.test(`${subject}. ${flat}`.replace(CODE_ADVICE, ' '))) return null;
+  const about = REFUND.test(subject) ? 'refund' : ORDER.test(subject) || CHARGED.test(flat) ? 'order' : null;
+  if (!about) return null;
+  const sums = new Map<string, Clue['sums'][0]>();
+  for (const m of `${subject} ${flat}`.matchAll(MONEY)) {
+    const sum = amountOf(m[0]);
+    if (sum && sums.size < 30) sums.set(sum.currency + sum.amount, sum);
+  }
+  const name = clean(sender.replace(/<[^>]*>/, '').replace(/"/g, '')) || sender.match(/@([\w.-]+)/)?.[1] || '';
+  return sums.size && name ? { sender: name.slice(0, 60), subject: subject.slice(0, 140), about, sums: [...sums.values()] } : null;
+}
+
 // `message` is the subject on the first line, then the body as text.
 export function parseMail(message: string, received: number, sender = ''): Receipt | Ignored {
   const lines = withoutUrls(message.normalize('NFKC')).replace(/\r\n?/g, '\n').trim().split('\n'), subject = lines[0];

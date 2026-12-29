@@ -10,7 +10,7 @@ const postgres = Bun.env.OTP_TEST_DATABASE_URL;
 // The same tests run on Postgres in CI, because that is what a hosted copy uses.
 for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['postgres', postgres]] : [])]) {
   const fixture = async (retention = 90) => {
-    if (url === postgres) { const sql = new SQL(url); await sql`DROP TABLE IF EXISTS spending_questions, spending_receipts, spending_shops`; await sql.close(); }
+    if (url === postgres) { const sql = new SQL(url); await sql`DROP TABLE IF EXISTS spending_questions, spending_receipts, spending_shops, spending_emails`; await sql.close(); }
     const store = await createSpendingStore(url); let clock = NOON;
     const app = createSpending(store, { ingest, owner, agents: { chatgpt, claude } }, PAGE, retention, () => clock);
     const post = async (path: string, data: unknown, token = owner, headers = {}) => { const r = await app(new Request('https://spend.test' + path, { method: 'POST', headers: { authorization: 'Bearer ' + token, ...headers }, body: JSON.stringify(data) })); return { status: r.status, body: await r.json() }; };
@@ -154,6 +154,81 @@ for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['po
     expect((await f.tool('spending_list')).total).toBe(2);
     await f.store.close();
   });
+  const SHOP = 'Example Store <orders@store.example>', IDFC = 'alerts@idfcfirstbank.com';
+  const debit = (n: number) => `Debit Alert\nYour A/C XX4321 has been debited by INR ${n}.00 on 22/12/26 11:00. New balance is INR 5.00.`;
+  check('the owner can answer in their own words, without a category', async () => {
+    const f = await fixture(), mail = (message: string, sender = IDFC) => f.post('/v1/message', { source: 'email', sender, message, received_at: new Date(NOON).toISOString() }, ingest);
+    await mail(debit(5282));
+    const [q] = (await f.tool('spending_questions')).questions;
+    expect(q).toMatchObject({ needs: ['merchant', 'category'], payment: { money: 'out' } });
+    expect((await f.tool('spending_answer', { question_id: q.question_id, kind: 'refund' })).error).toBe('money_went_out_use_spent_or_transfer');
+    const note = 'paid Asha back for the cancelled trip';
+    expect(await f.tool('spending_answer', { question_id: q.question_id, kind: 'transfer', note })).toMatchObject({ saved: true, still_needed: [], payment: { kind: 'transfer', note, money: 'out' } });
+    expect((await f.tool('spending_summary')).currencies).toEqual([]);
+    // They change their mind, and a payment they explained never passes for a card bill.
+    expect((await f.tool('spending_correct', { id: q.payment.id, kind: 'spent', category: 'Travel' })).payment).toMatchObject({ kind: 'spent', category: 'Travel', note });
+    await f.tool('spending_correct', { id: q.payment.id, kind: 'transfer' });
+    f.at(NOON + 3_600_000); await f.post('/v1/message', { source: 'email', sender: IDFC, message: debit(5282).replace('11:00', '11:59'), received_at: new Date(NOON + 3_600_000).toISOString() }, ingest);
+    expect((await f.tool('spending_summary')).currencies[0].spent).toBe('5282.00');
+    const [again] = (await f.tool('spending_questions')).questions;
+    expect(again.evidence.payments[0]).toMatchObject({ why: 'same amount', note });
+    expect((await f.tool('spending_answer', { question_id: again.question_id, note: 'no idea, small stuff' })).still_needed).toEqual([]);
+    await f.store.close();
+  });
+  check('an answer about one payment is not applied to the next, and "not spending" is remembered only when asked', async () => {
+    const f = await fixture(), pay = (n: number, who: string) => f.send(`Sent Rs.${n} from a/c XX1234 to ${who}.`), open = async (who: string) => (await f.tool('spending_questions')).questions.filter((q: any) => q.payment.merchant === who);
+    for (const n of [650, 700]) await pay(n, 'RAMESH KUMAR'); for (const n of [10, 20]) await pay(n, 'MY OTHER ACCOUNT');
+    await f.tool('spending_answer', { question_id: (await open('RAMESH KUMAR')).find((q: any) => q.payment.amount === '650.00').question_id, category: 'Shopping', note: 'his old laptop', remember: false });
+    expect(await open('RAMESH KUMAR')).toHaveLength(1);
+    await f.tool('spending_answer', { question_id: (await open('RAMESH KUMAR'))[0].question_id, kind: 'transfer' });
+    expect((await pay(800, 'RAMESH KUMAR')).question).toBe(true);
+    await f.tool('spending_answer', { question_id: (await open('MY OTHER ACCOUNT'))[0].question_id, kind: 'transfer', remember: true });
+    expect(await open('MY OTHER ACCOUNT')).toHaveLength(0); expect((await pay(30, 'MY OTHER ACCOUNT')).question).toBe(false);
+    expect((await f.tool('spending_summary')).currencies[0].spent).toBe('1450.00');
+    // Undoing it also stops it being remembered.
+    const last = (await f.tool('spending_list', { merchant: 'MY OTHER' })).payments[0];
+    await f.post('/v1/correct', { id: last.id, kind: 'spent', category: 'Other' }); await pay(40, 'MY OTHER ACCOUNT');
+    expect((await f.tool('spending_list', { merchant: 'MY OTHER' })).payments.filter((p: any) => p.kind === 'spent').map((p: any) => p.category)).toEqual(['Other', 'Other']);
+    await f.store.close();
+  });
+  check('the agent sorts what it can by itself, within limits, and the owner overrules it everywhere', async () => {
+    const f = await fixture(); for (const n of [100, 200]) await f.send(`Rs.${n} spent on Card XX1111 at URBANCLAP TECH.`);
+    const { questions: [q], categories } = await f.tool('spending_questions'), answer = (more: object) => f.tool('spending_answer', { question_id: q.question_id, worked_out: true, ...more });
+    expect(categories).toContain('Bills');
+    for (const more of [{ kind: 'transfer', category: 'Bills' }, { amount: '5', category: 'Bills' }, { remember: true, category: 'Bills' }]) expect((await answer(more)).error).toBe('only_the_owner_can_say_that_ask_them');
+    expect((await answer({ note: 'home services' })).error).toBe('category_required_or_ask_the_owner');
+    expect((await answer({ category: 'Bills', note: 'Urban Company, home services' })).payment).toMatchObject({ category: 'Bills', sorted_by_agent: true });
+    expect((await f.tool('spending_questions')).questions).toHaveLength(0);
+    await f.send('Rs.300 spent on Card XX1111 at URBANCLAP TECH.');
+    let list = (await f.tool('spending_list')).payments; expect(list.map((p: any) => p.sorted_by_agent)).toEqual([true, true, true]);
+    await f.tool('spending_correct', { id: list[0].id, category: 'Home' });
+    list = (await f.tool('spending_list')).payments; expect(list.map((p: any) => [p.category, p.sorted_by_agent])).toEqual([['Home', false], ['Home', false], ['Home', false]]);
+    await f.store.close();
+  });
+  check('the text and the email about one payment fill in what the other leaves out', async () => {
+    for (const textFirst of [false, true]) {
+      const f = await fixture(), email = () => f.post('/v1/message', { source: 'email', sender: IDFC, message: debit(386), received_at: new Date(NOON).toISOString() }, ingest), text = () => f.send('Sent Rs.386.00 from IDFC Bank A/C XX4321 to swiggy@okbank on 22-12-26. UPI Ref 1.');
+      for (const send of textFirst ? [text, email] : [email, text]) await send();
+      expect((await f.tool('spending_questions')).questions).toHaveLength(0);
+      expect((await f.tool('spending_list')).payments).toMatchObject([{ merchant: 'swiggy@okbank', category: 'Food', method: 'UPI', amount: '386.00' }]);
+      await f.store.close();
+    }
+  });
+  check('a shop email explains a payment of the same amount, and never becomes one or keeps a code', async () => {
+    const f = await fixture(), mail = async (message: string, sender = SHOP, days = 0) => (await f.post('/v1/import', { source: 'email', sender, message, received_at: new Date(NOON - days * DAY).toISOString() })).body;
+    await f.send('Rs.5282.00 debited from a/c XX1234 on 22-12-26. Avl Bal Rs.900');
+    expect(await mail('Your order is confirmed\nOrder total Rs. 5,282.00 paid using HDFC Bank Credit Card. Delivery to 12 Secret Street.', SHOP, 1)).toEqual({ accepted: true, evidence: true });
+    expect((await mail('Your order is confirmed\nOrder total Rs. 5,282.00 paid using HDFC Bank Credit Card. Delivery to 12 Secret Street.', SHOP, 1)).reason).toBe('duplicate');
+    for (const text of ['Your refund is on its way\nWe refunded ₹99.00.', 'Your invoice\nTotal amount ₹5,282.00', 'Order\n₹5,281.00']) await mail(text, SHOP, text.includes('invoice') ? 30 : 0);
+    for (const text of ['Your order\n482913 is your OTP for the payment of Rs 5,282.00', 'Weekend sale\nUp to Rs 5,282 off everything', 'Your order OTP\nRs 5,282.00']) expect((await mail(text)).reason).toBe('not_a_receipt');
+    expect((await f.tool('spending_list')).total).toBe(1);
+    const [q] = (await f.tool('spending_questions')).questions;
+    expect(q.evidence.emails).toEqual([{ from: 'Example Store', subject: 'Your order is confirmed', about: 'order', date: '2026-12-21' }]);
+    expect((await f.tool('spending_answer', { question_id: q.question_id, worked_out: true, category: 'Shopping', label: 'Example Store' })).still_needed).toEqual([]);
+    const all = JSON.stringify((await f.post('/v1/export', {})).body); expect(all).toContain('Your order is confirmed'); for (const secret of ['Secret Street', '482913']) expect(all).not.toContain(secret);
+    await f.post('/v1/delete-all', { confirm: 'delete everything' }); expect((await f.post('/v1/export', {})).body.emails).toEqual([]);
+    await f.store.close();
+  });
   check('older messages can be imported only with the dashboard key, keeping their dates', async () => {
     const f = await fixture(), old = { message: 'Rs.10 spent on Card XX1111 at SWIGGY.', received_at: new Date(NOON - 60 * DAY).toISOString() };
     expect((await f.post('/v1/message', old, ingest)).body.reason).toBe('stale_or_missing_timestamp');
@@ -167,7 +242,7 @@ for (const [name, url] of [['sqlite', 'sqlite://:memory:'], ...(postgres ? [['po
     for (const [path, good] of [['/v1/message', ingest], ['/mcp', chatgpt], ['/v1/dashboard', owner], ['/v1/export', owner], ['/v1/delete-all', owner]]) for (const key of [ingest, owner, chatgpt, '', 'x'.repeat(40)]) if (key !== good) expect((await f.post(path, {}, key)).status).toBe(401);
     expect((await f.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, chatgpt, { origin: 'https://other.test' })).status).toBe(403);
     const names = (await f.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, chatgpt)).body.result.tools.map((t: any) => t.name);
-    expect(names).toEqual(['spending_summary', 'spending_list', 'spending_questions', 'spending_answer']);
+    expect(names).toEqual(['spending_summary', 'spending_list', 'spending_questions', 'spending_answer', 'spending_correct']);
     for (const tool of ['otp_claim', '/v1/export', 'constructor']) expect((await f.tool(tool)).error).toBe('unknown_tool_or_arguments');
     const codes = createBridge('p'.repeat(40), { codex: 'q'.repeat(40) });
     for (const key of [ingest, owner, chatgpt]) expect((await codes(new Request('https://codes.test/v1/claim', { method: 'POST', headers: { authorization: 'Bearer ' + key }, body: '{}' }))).status).toBe(401);
@@ -198,4 +273,12 @@ test.skipIf(!postgres)('postgres: payments and open questions survive a restart'
   await store.close(); store = await createSpendingStore(postgres!);
   const view = await post('/v1/dashboard', {}, owner); expect(view.payments).toHaveLength(1); expect(view.questions).toHaveLength(1);
   await store.close();
+});
+test('a store made by the first version gains the new columns and keeps its payments', async () => {
+  const file = `/tmp/spending-${crypto.randomUUID()}.sqlite`, old = new SQL('sqlite://' + file);
+  await old`CREATE TABLE spending_receipts (id TEXT PRIMARY KEY, digest TEXT NOT NULL, other_digest TEXT, received_at TEXT NOT NULL, kind TEXT NOT NULL, amount_minor BIGINT, currency TEXT, merchant TEXT, label TEXT, date TEXT, last4 TEXT, category TEXT, bank TEXT, method TEXT NOT NULL, sources TEXT NOT NULL)`;
+  await old`CREATE TABLE spending_shops (shop TEXT PRIMARY KEY, category TEXT NOT NULL, updated_at TEXT NOT NULL)`;
+  await old`INSERT INTO spending_receipts (id, digest, received_at, kind, method, sources) VALUES ('a', 'd', '2026-12-22T00:00:00.000Z', 'spent', 'card', 'sms')`; await old.close();
+  for (let start = 0; start < 2; start++) { const store = await createSpendingStore('sqlite://' + file); expect((await store.all())[0]).toMatchObject({ id: 'a', note: null, said: null, sorted: null }); await store.close(); }
+  await Bun.file(file).delete();
 });
