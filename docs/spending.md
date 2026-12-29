@@ -48,6 +48,7 @@ ChatGPT needs a sign-in instead of a key, and can be told when a payment arrives
 - Anything the message does not state clearly is asked about, never guessed. With no date in the message, the arrival day in India is used.
 - Failed, requested, upcoming and due payments are ignored. Paying your own card bill is a `transfer`, so purchases are not counted twice.
 - A bank debit with no name that matches a card bill payment by amount, within a day, is treated as paying that bill.
+- Two emails from one bank about one payment count once: an autopay and its card charge, or a debit and its transfer, within 15 minutes.
 - The same message sent twice counts once. So do a text and an email about one payment, matched by amount, day and account.
 - Totals leave out payments with an unclear amount and say how many. Currencies are never added together.
 
